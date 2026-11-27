@@ -1,0 +1,1103 @@
+import { useState, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  AlertCircle,
+  HeartHandshake,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Loader2,
+  ShieldCheck,
+} from 'lucide-react';
+import { Navbar } from './Navbar';
+import { ImageWithFallback } from './ImageWithFallback';
+import { submitContact, submitDonation, submitVolunteer } from '../lib/firebase';
+import type { VolunteerDomain } from '../types/mission';
+
+interface PublicSiteProps {
+  onNavigateAdmin: () => void;
+}
+
+const DOMAINS: Array<{
+  id: VolunteerDomain;
+  index: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  image: string;
+  alt: string;
+}> = [
+  {
+    id: 'Santé',
+    index: '01',
+    title: 'Santé communautaire',
+    subtitle: 'Cliniques mobiles · Prévention · Premiers secours',
+    description:
+      'Appui aux dispensaires ruraux, campagnes de dépistage, sensibilisation maternelle et acheminement de matériel médical de base.',
+    image: '/src/assets/images/mission_health_clinic_1795813028192.jpg',
+    alt: 'Volontaires médicaux et infirmières locales lors d’une consultation communautaire',
+  },
+  {
+    id: 'Éducation',
+    index: '02',
+    title: 'Éducation & alphabétisation',
+    subtitle: 'Soutien scolaire · Formation · Bibliothèques',
+    description:
+      'Accompagnement pédagogique des élèves, ateliers de lecture et remise en état des espaces d’apprentissage avec les enseignants locaux.',
+    image: '/src/assets/images/mission_education_school_1795813028255.jpg',
+    alt: 'Volontaire animant un atelier de lecture avec des élèves en classe',
+  },
+  {
+    id: 'Environnement',
+    index: '03',
+    title: 'Environnement & reboisement',
+    subtitle: 'Agroforesterie · Gestion des sols · Eau propre',
+    description:
+      'Plantation d’essences locales résilientes, protection des bassins versants et formation aux pratiques agricoles durables.',
+    image: '/src/assets/images/mission_environment_trees_1795813028849.jpg',
+    alt: 'Volontaires plantant de jeunes arbres indigènes sur une parcelle de reboisement',
+  },
+  {
+    id: 'Construction',
+    index: '04',
+    title: 'Construction & infrastructures',
+    subtitle: 'Écoles · Points d’eau solaires · Centres civiques',
+    description:
+      'Chantiers solidaires encadrés par des artisans locaux pour bâtir des salles de classe, latrines sanitaires et bornes d’eau potable.',
+    image: '/src/assets/images/mission_construction_community_1795813029636.jpg',
+    alt: 'Équipe mixte de volontaires et maçons construisant un centre communautaire solaire',
+  },
+];
+
+export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
+  // Volunteer form state
+  const [volFullName, setVolFullName] = useState('');
+  const [volEmail, setVolEmail] = useState('');
+  const [volWhatsapp, setVolWhatsapp] = useState('');
+  const [volCountry, setVolCountry] = useState('');
+  const [volCity, setVolCity] = useState('');
+  const [volDomain, setVolDomain] = useState<VolunteerDomain>('Santé');
+  const [volMessage, setVolMessage] = useState('');
+  const [volStatus, setVolStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [volFeedback, setVolFeedback] = useState('');
+
+  // Donation form state
+  const [donName, setDonName] = useState('');
+  const [donWhatsapp, setDonWhatsapp] = useState('');
+  const [donAmount, setDonAmount] = useState('');
+  const [donMessage, setDonMessage] = useState('');
+  const [donStatus, setDonStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [donFeedback, setDonFeedback] = useState('');
+
+  // Contact form state
+  const [conName, setConName] = useState('');
+  const [conEmail, setConEmail] = useState('');
+  const [conSubject, setConSubject] = useState('');
+  const [conMessage, setConMessage] = useState('');
+  const [conStatus, setConStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [conFeedback, setConFeedback] = useState('');
+
+  const handleSelectDomainAndScroll = (domain: VolunteerDomain) => {
+    setVolDomain(domain);
+    const el = document.getElementById('volontaire');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  const handleVolunteerSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!volFullName.trim() || !volEmail.trim() || !volWhatsapp.trim() || !volCountry.trim() || !volCity.trim()) {
+      setVolStatus('error');
+      setVolFeedback('Veuillez renseigner tous les champs obligatoires.');
+      return;
+    }
+
+    setVolStatus('submitting');
+    setVolFeedback('');
+    try {
+      await submitVolunteer({
+        fullName: volFullName,
+        email: volEmail,
+        whatsapp: volWhatsapp,
+        country: volCountry,
+        city: volCity,
+        domain: volDomain,
+        message: volMessage,
+      });
+      setVolStatus('success');
+      setVolFeedback(
+        'Votre candidature a bien été enregistrée. Notre équipe de coordination vous contactera via WhatsApp ou email sous 48 heures.'
+      );
+      setVolFullName('');
+      setVolEmail('');
+      setVolWhatsapp('');
+      setVolCountry('');
+      setVolCity('');
+      setVolMessage('');
+    } catch {
+      setVolStatus('error');
+      setVolFeedback(
+        "Impossible d'enregistrer votre candidature pour le moment. Vérifiez votre connexion et réessayez."
+      );
+    }
+  };
+
+  const handleDonationSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!donName.trim() || !donWhatsapp.trim() || !donAmount.trim()) {
+      setDonStatus('error');
+      setDonFeedback('Veuillez renseigner votre nom, votre numéro WhatsApp et le montant souhaité.');
+      return;
+    }
+
+    setDonStatus('submitting');
+    setDonFeedback('');
+    try {
+      await submitDonation({
+        name: donName,
+        whatsapp: donWhatsapp,
+        amount: donAmount,
+        message: donMessage,
+      });
+      setDonStatus('success');
+      setDonFeedback(
+        `Merci ${donName.trim()} ! Votre intention de don (${donAmount.trim()}) a bien été enregistrée. Notre équipe vous contactera prochainement sur WhatsApp.`
+      );
+      setDonName('');
+      setDonWhatsapp('');
+      setDonAmount('');
+      setDonMessage('');
+    } catch {
+      setDonStatus('error');
+      setDonFeedback(
+        "Une erreur est survenue lors de l'enregistrement du don. Veuillez réessayer."
+      );
+    }
+  };
+
+  const handleContactSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!conName.trim() || !conEmail.trim() || !conMessage.trim()) {
+      setConStatus('error');
+      setConFeedback('Veuillez renseigner votre nom, votre email et votre message.');
+      return;
+    }
+
+    setConStatus('submitting');
+    setConFeedback('');
+    try {
+      await submitContact({
+        name: conName,
+        email: conEmail,
+        subject: conSubject || 'Demande générale',
+        message: conMessage,
+      });
+      setConStatus('success');
+      setConFeedback('Votre message a bien été transmis à notre équipe. Nous vous répondrons rapidement.');
+      setConName('');
+      setConEmail('');
+      setConSubject('');
+      setConMessage('');
+    } catch {
+      setConStatus('error');
+      setConFeedback("L'envoi du message a échoué. Veuillez réessayer dans quelques instants.");
+    }
+  };
+
+  return (
+    <div id="top" className="min-h-screen flex flex-col bg-stone-50 text-stone-900">
+      <Navbar onNavigateAdmin={onNavigateAdmin} />
+
+      <main className="flex-1">
+        {/* HERO SECTION */}
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 lg:pt-16 lg:pb-20">
+          <div className="grid lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+            <div className="lg:col-span-6 flex flex-col justify-center">
+              <p className="text-sm font-medium text-emerald-800 mb-4">
+                Coopération internationale · Action de terrain depuis 2018
+              </p>
+              <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-tight text-stone-950 leading-[1.08] [text-wrap:balance] mb-6">
+                Agir sur le terrain, bâtir des solutions durables.
+              </h1>
+              <p className="text-base sm:text-lg text-stone-600 leading-relaxed max-w-xl mb-8">
+                Mission Volontaire International mobilise des volontaires engagés aux côtés des communautés locales pour renforcer l’accès aux soins, à l’éducation, à la reforestation et aux infrastructures essentielles.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-4">
+                <a
+                  href="#volontaire"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] text-sm sm:text-base font-semibold text-white bg-orange-600 hover:bg-orange-700 rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-orange-600"
+                >
+                  Devenir volontaire
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+                <a
+                  href="#don"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] text-sm sm:text-base font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+                >
+                  Faire un don
+                </a>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6">
+              <div className="h-full min-h-[280px] sm:min-h-[360px] lg:min-h-[440px] rounded-2xl overflow-hidden border border-stone-200 bg-emerald-950">
+                <ImageWithFallback
+                  src="/src/assets/images/hero_volunteers_field_1795813027857.jpg"
+                  alt="Équipe de volontaires internationaux et partenaires locaux travaillant ensemble sur le terrain"
+                  fallbackTitle="Mission Volontaire International"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 4-column Impact Strip below Hero Split */}
+          <div className="mt-12 pt-8 border-t border-stone-200 grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
+            <div>
+              <p className="font-display text-3xl font-bold tracking-tight text-emerald-900 tabular-nums">
+                18
+              </p>
+              <p className="mt-1 text-sm text-stone-600 leading-snug">
+                Pays d’intervention actifs en Afrique, Asie et Amérique latine
+              </p>
+            </div>
+            <div>
+              <p className="font-display text-3xl font-bold tracking-tight text-emerald-900 tabular-nums">
+                1 240+
+              </p>
+              <p className="mt-1 text-sm text-stone-600 leading-snug">
+                Volontaires déployés sur le terrain depuis la création
+              </p>
+            </div>
+            <div>
+              <p className="font-display text-3xl font-bold tracking-tight text-emerald-900 tabular-nums">
+                4 pôles
+              </p>
+              <p className="mt-1 text-sm text-stone-600 leading-snug">
+                Santé, Éducation, Environnement et Construction solidaire
+              </p>
+            </div>
+            <div>
+              <p className="font-display text-3xl font-bold tracking-tight text-orange-600 tabular-nums">
+                100 %
+              </p>
+              <p className="mt-1 text-sm text-stone-600 leading-snug">
+                Des contributions affectées directement aux projets locaux
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* MISSION & VALEURS */}
+        <section id="mission" className="bg-emerald-950 text-stone-100 py-16 lg:py-24">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid lg:grid-cols-12 gap-10 lg:gap-16 items-start">
+              <div className="lg:col-span-5">
+                <p className="text-sm font-medium text-orange-400 tracking-wide mb-3">
+                  Notre mission &amp; nos valeurs
+                </p>
+                <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white [text-wrap:balance] mb-5">
+                  Une solidarité concrète, co-construite avec les villages et associations locales.
+                </h2>
+                <p className="text-base text-emerald-100/85 leading-relaxed tracking-wide">
+                  Nous n’imposons jamais de solutions toutes faites. Chaque mission répond à un besoin identifié par nos partenaires locaux, avec un transfert réel de compétences et un suivi mesurable après le départ des volontaires.
+                </p>
+              </div>
+
+              <div className="lg:col-span-7 divide-y divide-emerald-800/80 border-y border-emerald-800/80">
+                <div className="py-6 first:pt-2">
+                  <h3 className="font-display text-lg font-semibold text-white tracking-wide mb-2">
+                    01. Proximité, écoute et dignité
+                  </h3>
+                  <p className="text-sm sm:text-base text-emerald-100/80 leading-relaxed">
+                    Nos volontaires travaillent sous la coordination des équipes locales — infirmiers, enseignants, agronomes et chefs de chantier — dans le respect absolu des cultures et des priorités du territoire.
+                  </p>
+                </div>
+
+                <div className="py-6">
+                  <h3 className="font-display text-lg font-semibold text-white tracking-wide mb-2">
+                    02. Transparence et redevabilité
+                  </h3>
+                  <p className="text-sm sm:text-base text-emerald-100/80 leading-relaxed">
+                    Chaque don et chaque mission fait l’objet d’un suivi documenté. Les ressources financières servent directement à l’achat de fournitures, de matériel médical, d’arbres ou de matériaux locaux.
+                  </p>
+                </div>
+
+                <div className="py-6 last:pb-2">
+                  <h3 className="font-display text-lg font-semibold text-white tracking-wide mb-2">
+                    03. Autonomie et pérennité
+                  </h3>
+                  <p className="text-sm sm:text-base text-emerald-100/80 leading-relaxed">
+                    Construire un puits ou équiper une école n’a de sens que si la communauté dispose des outils et de la formation pour en assurer l’entretien sur le long terme.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* DOMAINES D'ACTION & GALERIE DE TERRAIN */}
+        <section id="domaines" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
+          <div className="max-w-2xl mb-12">
+            <p className="text-sm font-medium text-emerald-800 mb-2">
+              Domaines d’intervention
+            </p>
+            <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-950 [text-wrap:balance] mb-4">
+              Quatre secteurs prioritaires sur le terrain
+            </h2>
+            <p className="text-base text-stone-600 leading-relaxed">
+              Découvrez nos missions en images et sélectionnez le pôle correspondant à vos compétences pour rejoindre la prochaine équipe.
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-8">
+            {DOMAINS.map((item) => (
+              <article
+                key={item.id}
+                className="group bg-white border border-stone-200 rounded-2xl overflow-hidden flex flex-col"
+              >
+                <div className="aspect-[4/3] w-full overflow-hidden bg-stone-100 border-b border-stone-200">
+                  <ImageWithFallback
+                    src={item.image}
+                    alt={item.alt}
+                    fallbackTitle={item.title}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                </div>
+
+                <div className="p-6 sm:p-8 flex-1 flex flex-col">
+                  <p className="text-xs font-medium text-stone-500 mb-2">
+                    <span>{item.index}</span>
+                    <span className="mx-2" aria-hidden="true">·</span>
+                    <span>{item.subtitle}</span>
+                  </p>
+                  <h3 className="font-display text-xl font-bold text-stone-950 mb-3">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm sm:text-base text-stone-600 leading-relaxed mb-6 flex-1">
+                    {item.description}
+                  </p>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDomainAndScroll(item.id)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[40px] text-sm font-semibold text-emerald-900 bg-emerald-50 hover:bg-orange-600 hover:text-white border border-emerald-200 hover:border-orange-600 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-600"
+                    >
+                      Postuler en {item.id}
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* DEVENIR VOLONTAIRE */}
+        <section id="volontaire" className="bg-white border-y border-stone-200 py-16 lg:py-24">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+              <div className="lg:col-span-5">
+                <p className="text-sm font-medium text-orange-600 mb-2">
+                  Engagement sur le terrain
+                </p>
+                <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-950 [text-wrap:balance] mb-4">
+                  Devenir volontaire
+                </h2>
+                <p className="text-base text-stone-600 leading-relaxed mb-8">
+                  Que vous soyez professionnel de santé, enseignant, ingénieur, artisan ou étudiant motivé, déposez votre candidature. Notre coordination étudie chaque profil selon les besoins actifs des missions.
+                </p>
+
+                <div className="space-y-6 border-t border-stone-200 pt-6">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-stone-900 mb-1">
+                      01. Dépôt de candidature en ligne
+                    </h3>
+                    <p className="text-sm text-stone-600">
+                      Indiquez votre pays, votre ville, votre numéro WhatsApp et le domaine qui vous correspond.
+                    </p>
+                  </div>
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-stone-900 mb-1">
+                      02. Échange d’orientation sous 48 h
+                    </h3>
+                    <p className="text-sm text-stone-600">
+                      Un coordinateur valide vos disponibilités et vous présente les missions ouvertes sur votre créneau.
+                    </p>
+                  </div>
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-stone-900 mb-1">
+                      03. Préparation et accueil sur place
+                    </h3>
+                    <p className="text-sm text-stone-600">
+                      Briefing logistique, accueil à l’arrivée et encadrement permanent par notre référent local.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-7">
+                <form
+                  onSubmit={handleVolunteerSubmit}
+                  className="bg-stone-50 border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-5"
+                >
+                  <div className="grid sm:grid-cols-2 gap-5">
+                    <div>
+                      <label htmlFor="vol-fullname" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Nom complet *
+                      </label>
+                      <input
+                        id="vol-fullname"
+                        type="text"
+                        required
+                        value={volFullName}
+                        onChange={(e) => setVolFullName(e.target.value)}
+                        placeholder="Ex. Aminata Diallo"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="vol-email" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Email *
+                      </label>
+                      <input
+                        id="vol-email"
+                        type="email"
+                        required
+                        value={volEmail}
+                        onChange={(e) => setVolEmail(e.target.value)}
+                        placeholder="votre.email@domaine.com"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-5">
+                    <div>
+                      <label htmlFor="vol-whatsapp" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Téléphone WhatsApp *
+                      </label>
+                      <input
+                        id="vol-whatsapp"
+                        type="tel"
+                        required
+                        value={volWhatsapp}
+                        onChange={(e) => setVolWhatsapp(e.target.value)}
+                        placeholder="Votre numéro WhatsApp"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="vol-domain" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Domaine d’action *
+                      </label>
+                      <select
+                        id="vol-domain"
+                        value={volDomain}
+                        onChange={(e) => setVolDomain(e.target.value as VolunteerDomain)}
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      >
+                        <option value="Santé">Santé</option>
+                        <option value="Éducation">Éducation</option>
+                        <option value="Environnement">Environnement</option>
+                        <option value="Construction">Construction</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-5">
+                    <div>
+                      <label htmlFor="vol-country" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Pays *
+                      </label>
+                      <input
+                        id="vol-country"
+                        type="text"
+                        required
+                        value={volCountry}
+                        onChange={(e) => setVolCountry(e.target.value)}
+                        placeholder="Votre pays"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="vol-city" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Ville *
+                      </label>
+                      <input
+                        id="vol-city"
+                        type="text"
+                        required
+                        value={volCity}
+                        onChange={(e) => setVolCity(e.target.value)}
+                        placeholder="Votre ville"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="vol-message" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Message &amp; disponibilités
+                    </label>
+                    <textarea
+                      id="vol-message"
+                      rows={4}
+                      value={volMessage}
+                      onChange={(e) => setVolMessage(e.target.value)}
+                      placeholder="Précisez votre parcours, vos langues parlées et la période souhaitée..."
+                      className="w-full px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                    />
+                  </div>
+
+                  {volStatus === 'success' && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-3 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm"
+                    >
+                      <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                      <p>{volFeedback}</p>
+                    </div>
+                  )}
+
+                  {volStatus === 'error' && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-3 p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm"
+                    >
+                      <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                      <p>{volFeedback}</p>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={volStatus === 'submitting'}
+                    className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[44px] text-sm sm:text-base font-semibold text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-orange-600"
+                  >
+                    {volStatus === 'submitting' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Enregistrement en cours...
+                      </>
+                    ) : (
+                      <>
+                        Envoyer ma candidature
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* FAIRE UN DON */}
+        <section id="don" className="bg-stone-100 border-b border-stone-200 py-16 lg:py-24">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+              <div className="lg:col-span-6">
+                <p className="text-sm font-medium text-emerald-800 mb-2">
+                  Soutien direct aux projets
+                </p>
+                <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-950 [text-wrap:balance] mb-4">
+                  Faire un don solidaire
+                </h2>
+                <p className="text-base text-stone-600 leading-relaxed mb-8">
+                  Chaque contribution finance l’achat de matériel médical, de fournitures scolaires, de plants forestiers et d’équipements hydrauliques auprès des fournisseurs locaux. Indiquez librement le montant de votre choix : aucun paiement en ligne n’est effectué sur ce site.
+                </p>
+
+                <div className="space-y-5 border-t border-stone-200 pt-6">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-stone-900 mb-1">
+                      01. Participation entièrement libre
+                    </h3>
+                    <p className="text-sm text-stone-600">
+                      Vous choisissez librement le montant et la devise qui vous conviennent, selon vos possibilités.
+                    </p>
+                  </div>
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-stone-900 mb-1">
+                      02. Coordination directe par WhatsApp
+                    </h3>
+                    <p className="text-sm text-stone-600">
+                      Après enregistrement, un responsable vous contacte sur WhatsApp pour organiser la remise en toute sécurité.
+                    </p>
+                  </div>
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-stone-900 mb-1">
+                      03. Suivi transparent sur le terrain
+                    </h3>
+                    <p className="text-sm text-stone-600">
+                      Votre soutien est inscrit dans notre registre et affecté directement aux communautés partenaires.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-6">
+                <form
+                  onSubmit={handleDonationSubmit}
+                  className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-5"
+                >
+                  <div className="flex items-center gap-3 pb-4 border-b border-stone-200">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 shrink-0">
+                      <HeartHandshake className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-lg font-bold text-stone-950">
+                        Enregistrer un don
+                      </h3>
+                      <p className="text-xs text-stone-500">
+                        Contribution libre, sans paiement en ligne
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="don-amount" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Montant libre (entrez le montant que vous voulez) *
+                    </label>
+                    <input
+                      id="don-amount"
+                      type="text"
+                      required
+                      value={donAmount}
+                      onChange={(e) => setDonAmount(e.target.value)}
+                      placeholder="Saisissez le montant souhaité"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                    />
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-5">
+                    <div>
+                      <label htmlFor="don-name" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Nom *
+                      </label>
+                      <input
+                        id="don-name"
+                        type="text"
+                        required
+                        value={donName}
+                        onChange={(e) => setDonName(e.target.value)}
+                        placeholder="Votre nom complet"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="don-whatsapp" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        WhatsApp *
+                      </label>
+                      <input
+                        id="don-whatsapp"
+                        type="tel"
+                        required
+                        value={donWhatsapp}
+                        onChange={(e) => setDonWhatsapp(e.target.value)}
+                        placeholder="Votre numéro WhatsApp"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="don-message" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Message (optionnel)
+                    </label>
+                    <textarea
+                      id="don-message"
+                      rows={3}
+                      value={donMessage}
+                      onChange={(e) => setDonMessage(e.target.value)}
+                      placeholder="Un mot de soutien pour les équipes ou le projet ciblé..."
+                      className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                    />
+                  </div>
+
+                  {donStatus === 'success' && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-3 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm"
+                    >
+                      <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                      <p>{donFeedback}</p>
+                    </div>
+                  )}
+
+                  {donStatus === 'error' && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-3 p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm"
+                    >
+                      <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                      <p>{donFeedback}</p>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={donStatus === 'submitting'}
+                    className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[44px] text-sm sm:text-base font-semibold text-white bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-emerald-800"
+                  >
+                    {donStatus === 'submitting' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Enregistrement du don...
+                      </>
+                    ) : (
+                      <>
+                        Enregistrer mon don
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* CONTACT */}
+        <section id="contact" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
+          <div className="grid lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+            <div className="lg:col-span-5">
+              <p className="text-sm font-medium text-emerald-800 mb-2">
+                Coordination &amp; partenariats
+              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-950 [text-wrap:balance] mb-4">
+                Contactez notre équipe
+              </h2>
+              <p className="text-base text-stone-600 leading-relaxed mb-8">
+                Une question sur nos prochaines missions, un partenariat associatif ou un projet local ? Écrivez-nous directement via ce formulaire ou contactez nos coordinations au Togo et en France.
+              </p>
+
+              <div className="space-y-4 text-sm text-stone-700 border-t border-stone-200 pt-6">
+                <div className="flex items-start gap-3">
+                  <MapPin className="w-5 h-5 text-emerald-800 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-stone-900">Coordination Togo</p>
+                    <p className="text-stone-700">
+                      Togo : <span className="font-mono tabular-nums">+228 9010 8118</span> -{' '}
+                      <a
+                        href="mailto:Mvitogo1@gmail.com"
+                        className="text-emerald-800 font-medium hover:underline underline-offset-2"
+                      >
+                        Mvitogo1@gmail.com
+                      </a>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <Phone className="w-5 h-5 text-emerald-800 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-stone-900">Coordination France</p>
+                    <p className="text-stone-700">
+                      France : <span className="font-mono tabular-nums">+33 627893849</span> -{' '}
+                      <a
+                        href="mailto:Assomvi10@gmail.com"
+                        className="text-emerald-800 font-medium hover:underline underline-offset-2"
+                      >
+                        Assomvi10@gmail.com
+                      </a>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <Mail className="w-5 h-5 text-emerald-800 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-stone-900">Messagerie directe</p>
+                    <div className="flex flex-col gap-1 mt-0.5">
+                      <a
+                        href="mailto:Mvitogo1@gmail.com"
+                        className="text-emerald-800 hover:underline underline-offset-2"
+                      >
+                        Mvitogo1@gmail.com
+                      </a>
+                      <a
+                        href="mailto:Assomvi10@gmail.com"
+                        className="text-emerald-800 hover:underline underline-offset-2"
+                      >
+                        Assomvi10@gmail.com
+                      </a>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center gap-3">
+                  <a
+                    href="https://wa.me/22890108118"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-emerald-700"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    WhatsApp Togo
+                  </a>
+                  <a
+                    href="https://wa.me/33627893849"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-emerald-700"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    WhatsApp France
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 space-y-6">
+              <form
+                onSubmit={handleContactSubmit}
+                className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-5"
+              >
+                <div className="grid sm:grid-cols-2 gap-5">
+                  <div>
+                    <label htmlFor="con-name" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Nom complet *
+                    </label>
+                    <input
+                      id="con-name"
+                      type="text"
+                      required
+                      value={conName}
+                      onChange={(e) => setConName(e.target.value)}
+                      placeholder="Votre nom"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="con-email" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Email *
+                    </label>
+                    <input
+                      id="con-email"
+                      type="email"
+                      required
+                      value={conEmail}
+                      onChange={(e) => setConEmail(e.target.value)}
+                      placeholder="votre.email@domaine.com"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="con-subject" className="block text-sm font-medium text-stone-800 mb-1.5">
+                    Objet du message
+                  </label>
+                  <input
+                    id="con-subject"
+                    type="text"
+                    value={conSubject}
+                    onChange={(e) => setConSubject(e.target.value)}
+                    placeholder="Partenariat, renseignements mission, presse..."
+                    className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="con-message" className="block text-sm font-medium text-stone-800 mb-1.5">
+                    Message *
+                  </label>
+                  <textarea
+                    id="con-message"
+                    rows={4}
+                    required
+                    value={conMessage}
+                    onChange={(e) => setConMessage(e.target.value)}
+                    placeholder="Comment pouvons-nous vous aider ?"
+                    className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                  />
+                </div>
+
+                {conStatus === 'success' && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-3 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm"
+                  >
+                    <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                    <p>{conFeedback}</p>
+                  </div>
+                )}
+
+                {conStatus === 'error' && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-3 p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm"
+                  >
+                    <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                    <p>{conFeedback}</p>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={conStatus === 'submitting'}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] text-sm sm:text-base font-semibold text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-orange-600"
+                >
+                  {conStatus === 'submitting' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Envoi en cours...
+                    </>
+                  ) : (
+                    <>
+                      Envoyer le message
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {/* Direct contacts displayed below the form */}
+              <div className="bg-stone-100 border border-stone-200 rounded-2xl p-6 space-y-4">
+                <h3 className="font-display text-sm font-bold text-stone-950">
+                  Contacts directs officiels
+                </h3>
+                <div className="space-y-2 text-sm text-stone-800">
+                  <p>
+                    Togo : <span className="font-mono tabular-nums">+228 9010 8118</span> -{' '}
+                    <a
+                      href="mailto:Mvitogo1@gmail.com"
+                      className="text-emerald-800 font-semibold hover:underline underline-offset-2"
+                    >
+                      Mvitogo1@gmail.com
+                    </a>
+                  </p>
+                  <p>
+                    France : <span className="font-mono tabular-nums">+33 627893849</span> -{' '}
+                    <a
+                      href="mailto:Assomvi10@gmail.com"
+                      className="text-emerald-800 font-semibold hover:underline underline-offset-2"
+                    >
+                      Assomvi10@gmail.com
+                    </a>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <a
+                    href="https://wa.me/22890108118"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    WhatsApp Togo
+                  </a>
+                  <a
+                    href="https://wa.me/33627893849"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    WhatsApp France
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* QUIET FOOTER */}
+      <footer className="bg-emerald-950 text-stone-300 border-t border-emerald-900">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-2">
+              <p className="font-display text-base font-bold text-white">
+                Mission Volontaire International
+              </p>
+              <div className="text-sm text-emerald-100/90 space-y-1">
+                <p>
+                  Togo : <span className="font-mono tabular-nums">+228 9010 8118</span> -{' '}
+                  <a
+                    href="mailto:Mvitogo1@gmail.com"
+                    className="text-white underline underline-offset-2 hover:text-orange-300"
+                  >
+                    Mvitogo1@gmail.com
+                  </a>
+                </p>
+                <p>
+                  France : <span className="font-mono tabular-nums">+33 627893849</span> -{' '}
+                  <a
+                    href="mailto:Assomvi10@gmail.com"
+                    className="text-white underline underline-offset-2 hover:text-orange-300"
+                  >
+                    Assomvi10@gmail.com
+                  </a>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href="https://wa.me/22890108118"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-xl transition-colors whitespace-nowrap"
+              >
+                <MessageCircle className="w-4 h-4" />
+                WhatsApp Togo
+              </a>
+              <a
+                href="https://wa.me/33627893849"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-xl transition-colors whitespace-nowrap"
+              >
+                <MessageCircle className="w-4 h-4" />
+                WhatsApp France
+              </a>
+            </div>
+          </div>
+
+          <div className="pt-6 border-t border-emerald-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <p className="text-xs text-emerald-200/75">
+              © {new Date().getFullYear()} Mission Volontaire International. Tous droits réservés.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-6 text-sm">
+              <a href="#mission" className="hover:text-white transition-colors">
+                Mission
+              </a>
+              <a href="#domaines" className="hover:text-white transition-colors">
+                Domaines
+              </a>
+              <a href="#volontaire" className="hover:text-white transition-colors">
+                Devenir volontaire
+              </a>
+              <a href="#don" className="hover:text-white transition-colors">
+                Faire un don
+              </a>
+              <a
+                href="/admin"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigateAdmin();
+                }}
+                className="inline-flex items-center gap-1.5 text-orange-300 hover:text-orange-200 transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Espace Admin
+              </a>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

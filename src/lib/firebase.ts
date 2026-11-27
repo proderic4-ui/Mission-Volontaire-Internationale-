@@ -1,0 +1,345 @@
+import type {
+  AdminUser,
+  ContactPayload,
+  ContactRecord,
+  DonationPayload,
+  DonationRecord,
+  VolunteerDomain,
+  VolunteerPayload,
+  VolunteerRecord,
+} from '../types/mission';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCwDz0Qku5HI5T0IEbq_y9f3TAXWyifLVI",
+  authDomain: "mission-volontaire-intl.firebaseapp.com",
+  projectId: "mission-volontaire-intl",
+  storageBucket: "mission-volontaire-intl.firebasestorage.app",
+  messagingSenderId: "232043939861",
+  appId: "1:232043939861:web:2ae95f629edc6084aa661c",
+  measurementId: "G-P8R88HJNSV"
+};
+
+const FIREBASE_CDN_BASE = 'https://www.gstatic.com/firebasejs/10.14.1';
+
+interface FirebaseAppModule {
+  initializeApp: (config: typeof firebaseConfig) => unknown;
+  getApps: () => unknown[];
+  getApp: () => unknown;
+}
+
+interface FirestoreModule {
+  getFirestore: (app: unknown) => unknown;
+  collection: (db: unknown, path: string) => unknown;
+  addDoc: (colRef: unknown, data: Record<string, unknown>) => Promise<{ id: string }>;
+  serverTimestamp: () => unknown;
+  onSnapshot: (
+    ref: unknown,
+    onNext: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void,
+    onError?: (error: { code?: string; message?: string }) => void
+  ) => () => void;
+}
+
+interface AuthModule {
+  getAuth: (app: unknown) => unknown;
+  signInWithEmailAndPassword: (
+    auth: unknown,
+    email: string,
+    password: string
+  ) => Promise<{ user: { uid: string; email: string | null } }>;
+  signOut: (auth: unknown) => Promise<void>;
+  onAuthStateChanged: (
+    auth: unknown,
+    callback: (user: { uid: string; email: string | null } | null) => void
+  ) => () => void;
+}
+
+interface FirebaseServices {
+  app: unknown;
+  db: unknown;
+  auth: unknown;
+  firestoreMod: FirestoreModule;
+  authMod: AuthModule;
+}
+
+let servicesPromise: Promise<FirebaseServices> | null = null;
+
+async function getFirebaseServices(): Promise<FirebaseServices> {
+  if (!servicesPromise) {
+    servicesPromise = (async () => {
+      const [appMod, firestoreMod, authMod] = (await Promise.all([
+        import(/* @vite-ignore */ `${FIREBASE_CDN_BASE}/firebase-app.js`),
+        import(/* @vite-ignore */ `${FIREBASE_CDN_BASE}/firebase-firestore.js`),
+        import(/* @vite-ignore */ `${FIREBASE_CDN_BASE}/firebase-auth.js`),
+      ])) as [FirebaseAppModule, FirestoreModule, AuthModule];
+
+      const existingApps = appMod.getApps();
+      const app = existingApps.length > 0 ? appMod.getApp() : appMod.initializeApp(firebaseConfig);
+      const db = firestoreMod.getFirestore(app);
+      const auth = authMod.getAuth(app);
+
+      return { app, db, auth, firestoreMod, authMod };
+    })();
+  }
+  return servicesPromise;
+}
+
+function extractCreatedAtMs(value: unknown): number | null {
+  if (!value) return null;
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const maybeTimestamp = value as { toMillis?: () => number; seconds?: number };
+    if (typeof maybeTimestamp.toMillis === 'function') {
+      return maybeTimestamp.toMillis();
+    }
+    if (typeof maybeTimestamp.seconds === 'number') {
+      return maybeTimestamp.seconds * 1000;
+    }
+  }
+  return null;
+}
+
+export async function submitVolunteer(payload: VolunteerPayload): Promise<string> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  const docRef = await firestoreMod.addDoc(firestoreMod.collection(db, 'volunteers'), {
+    fullName: payload.fullName.trim(),
+    email: payload.email.trim(),
+    whatsapp: payload.whatsapp.trim(),
+    country: payload.country.trim(),
+    city: payload.city.trim(),
+    domain: payload.domain,
+    message: payload.message.trim(),
+    createdAt: firestoreMod.serverTimestamp(),
+  });
+  return docRef.id;
+}
+
+export async function submitDonation(payload: DonationPayload): Promise<string> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  const docRef = await firestoreMod.addDoc(firestoreMod.collection(db, 'donations'), {
+    name: payload.name.trim(),
+    whatsapp: payload.whatsapp.trim(),
+    amount: payload.amount.trim(),
+    message: payload.message.trim(),
+    createdAt: firestoreMod.serverTimestamp(),
+  });
+  return docRef.id;
+}
+
+export async function submitContact(payload: ContactPayload): Promise<string> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  const docRef = await firestoreMod.addDoc(firestoreMod.collection(db, 'contacts'), {
+    name: payload.name.trim(),
+    email: payload.email.trim(),
+    subject: payload.subject.trim(),
+    message: payload.message.trim(),
+    createdAt: firestoreMod.serverTimestamp(),
+  });
+  return docRef.id;
+}
+
+export async function signInAdmin(email: string, password: string): Promise<AdminUser> {
+  const { auth, authMod } = await getFirebaseServices();
+  const credential = await authMod.signInWithEmailAndPassword(auth, email.trim(), password);
+  return {
+    uid: credential.user.uid,
+    email: credential.user.email,
+  };
+}
+
+export async function signOutAdmin(): Promise<void> {
+  const { auth, authMod } = await getFirebaseServices();
+  await authMod.signOut(auth);
+}
+
+export function subscribeAuthState(
+  onChange: (user: AdminUser | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribe = () => {};
+
+  getFirebaseServices()
+    .then(({ auth, authMod }) => {
+      if (cancelled) return;
+      unsubscribe = authMod.onAuthStateChanged(auth, (user) => {
+        if (cancelled) return;
+        onChange(user ? { uid: user.uid, email: user.email } : null);
+      });
+    })
+    .catch((err) => {
+      if (!cancelled && onError) {
+        onError(err);
+      }
+    });
+
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
+}
+
+export function subscribeVolunteers(
+  onData: (rows: VolunteerRecord[]) => void,
+  onError: (message: string) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribe = () => {};
+
+  getFirebaseServices()
+    .then(({ db, firestoreMod }) => {
+      if (cancelled) return;
+      unsubscribe = firestoreMod.onSnapshot(
+        firestoreMod.collection(db, 'volunteers'),
+        (snapshot) => {
+          if (cancelled) return;
+          const rows: VolunteerRecord[] = snapshot.docs.map((doc) => {
+            const d = doc.data();
+            return {
+              id: doc.id,
+              fullName: String(d.fullName ?? d.nom ?? ''),
+              email: String(d.email ?? ''),
+              whatsapp: String(d.whatsapp ?? d.telephone ?? ''),
+              country: String(d.country ?? d.pays ?? ''),
+              city: String(d.city ?? d.ville ?? ''),
+              domain: (String(d.domain ?? d.domaine ?? 'Santé') as VolunteerDomain),
+              message: String(d.message ?? ''),
+              createdAtMs: extractCreatedAtMs(d.createdAt),
+            };
+          });
+          rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+          onData(rows);
+        },
+        (err) => {
+          if (cancelled) return;
+          onError(formatFirestoreError(err));
+        }
+      );
+    })
+    .catch((err) => {
+      if (!cancelled) onError(formatFirestoreError(err));
+    });
+
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
+}
+
+export function subscribeDonations(
+  onData: (rows: DonationRecord[]) => void,
+  onError: (message: string) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribe = () => {};
+
+  getFirebaseServices()
+    .then(({ db, firestoreMod }) => {
+      if (cancelled) return;
+      unsubscribe = firestoreMod.onSnapshot(
+        firestoreMod.collection(db, 'donations'),
+        (snapshot) => {
+          if (cancelled) return;
+          const rows: DonationRecord[] = snapshot.docs.map((doc) => {
+            const d = doc.data();
+            return {
+              id: doc.id,
+              name: String(d.name ?? d.nom ?? ''),
+              whatsapp: String(d.whatsapp ?? d.telephone ?? ''),
+              amount: String(d.amount ?? d.montant ?? ''),
+              country: d.country ? String(d.country) : d.pays ? String(d.pays) : undefined,
+              message: String(d.message ?? ''),
+              createdAtMs: extractCreatedAtMs(d.createdAt),
+            };
+          });
+          rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+          onData(rows);
+        },
+        (err) => {
+          if (cancelled) return;
+          onError(formatFirestoreError(err));
+        }
+      );
+    })
+    .catch((err) => {
+      if (!cancelled) onError(formatFirestoreError(err));
+    });
+
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
+}
+
+export function subscribeContacts(
+  onData: (rows: ContactRecord[]) => void,
+  onError: (message: string) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribe = () => {};
+
+  getFirebaseServices()
+    .then(({ db, firestoreMod }) => {
+      if (cancelled) return;
+      unsubscribe = firestoreMod.onSnapshot(
+        firestoreMod.collection(db, 'contacts'),
+        (snapshot) => {
+          if (cancelled) return;
+          const rows: ContactRecord[] = snapshot.docs.map((doc) => {
+            const d = doc.data();
+            return {
+              id: doc.id,
+              name: String(d.name ?? d.nom ?? ''),
+              email: String(d.email ?? ''),
+              subject: String(d.subject ?? d.sujet ?? ''),
+              message: String(d.message ?? ''),
+              createdAtMs: extractCreatedAtMs(d.createdAt),
+            };
+          });
+          rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+          onData(rows);
+        },
+        (err) => {
+          if (cancelled) return;
+          onError(formatFirestoreError(err));
+        }
+      );
+    })
+    .catch((err) => {
+      if (!cancelled) onError(formatFirestoreError(err));
+    });
+
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
+}
+
+function formatFirestoreError(err: unknown): string {
+  const errorObj = err as { code?: string; message?: string };
+  if (errorObj?.code === 'permission-denied') {
+    return 'Accès refusé par les règles de sécurité Firestore. Vérifiez que votre compte administrateur est autorisé à lire cette collection.';
+  }
+  return errorObj?.message || 'Erreur de connexion temps réel avec Firestore.';
+}
+
+export function formatAuthError(err: unknown): string {
+  const errorObj = err as { code?: string; message?: string };
+  switch (errorObj?.code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Email ou mot de passe incorrect. Veuillez vérifier vos identifiants.';
+    case 'auth/invalid-email':
+      return "Le format de l'adresse email est invalide.";
+    case 'auth/too-many-requests':
+      return 'Trop de tentatives échouées. Veuillez patienter quelques instants avant de réessayer.';
+    case 'auth/network-request-failed':
+      return 'Erreur réseau. Vérifiez votre connexion Internet.';
+    default:
+      return 'Connexion impossible. Vérifiez vos identifiants administrateur.';
+  }
+}

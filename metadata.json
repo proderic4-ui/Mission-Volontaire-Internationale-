@@ -1,0 +1,6 @@
+{
+  "name": "Mission Volontaire International",
+  "description": "Plateforme officielle de Mission Volontaire International : engagement humanitaire sur le terrain, candidatures de volontaires, dons solidaires et panneau d'administration en temps réel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
