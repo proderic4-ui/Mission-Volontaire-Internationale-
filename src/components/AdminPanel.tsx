@@ -5,9 +5,9 @@ import {
   Bell,
   Check,
   Copy,
-  Download,
   Eye,
   EyeOff,
+  FileText,
   Loader2,
   Lock,
   LogOut,
@@ -23,6 +23,9 @@ import {
   deleteContact,
   deleteDonation,
   deleteVolunteer,
+  fetchContactsOnce,
+  fetchDonationsOnce,
+  fetchVolunteersOnce,
   formatAuthError,
   signInAdmin,
   signOutAdmin,
@@ -42,6 +45,16 @@ import {
   formatFrenchNumber,
 } from '../lib/donations';
 import { WORLD_COUNTRIES_FR } from '../lib/countries';
+import {
+  filterContactRows,
+  filterDonationRows,
+  filterVolunteerRows,
+} from '../lib/adminFilters';
+import {
+  buildContactsPdf,
+  buildDonationsPdf,
+  buildVolunteersPdf,
+} from '../lib/pdfExport';
 import type {
   AdminUser,
   ContactRecord,
@@ -67,6 +80,11 @@ type PendingDelete = {
   id: string;
   label: string;
 };
+
+type PendingEmptyPdf =
+  | { kind: 'volunteers'; allRows: VolunteerRecord[] }
+  | { kind: 'donations'; allRows: DonationRecord[] }
+  | { kind: 'contacts'; allRows: ContactRecord[] };
 
 type AdminNotification = {
   key: string;
@@ -121,14 +139,6 @@ function formatDateFr(ms: number | null): string {
   }).format(new Date(ms));
 }
 
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = String(value ?? '');
-  if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes(';')) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
 function formatPhoneHref(phone: string): string {
   const cleaned = phone.replace(/[^\d+]/g, '');
   return cleaned ? `tel:${cleaned}` : '';
@@ -169,6 +179,8 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pendingEmptyPdf, setPendingEmptyPdf] = useState<PendingEmptyPdf | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [localReadKeys, setLocalReadKeys] = useState<Record<string, boolean>>({});
   const notifRef = useRef<HTMLDivElement | null>(null);
@@ -474,75 +486,20 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
     );
   }, [volunteers, donations, contacts]);
 
-  const filteredVolunteers = useMemo(() => {
-    return volunteers.filter((v) => {
-      if (
-        domainFilter !== 'Tous' &&
-        v.domain.trim().toLowerCase() !== domainFilter.toLowerCase()
-      ) {
-        return false;
-      }
-      if (
-        countryFilter !== 'Tous' &&
-        v.country.trim().toLowerCase() !== countryFilter.toLowerCase()
-      ) {
-        return false;
-      }
-      if (!normalizedQuery) return true;
-      return (
-        v.fullName.toLowerCase().includes(normalizedQuery) ||
-        v.email.toLowerCase().includes(normalizedQuery) ||
-        v.whatsapp.toLowerCase().includes(normalizedQuery) ||
-        v.country.toLowerCase().includes(normalizedQuery) ||
-        v.city.toLowerCase().includes(normalizedQuery) ||
-        v.domain.toLowerCase().includes(normalizedQuery) ||
-        v.status.toLowerCase().includes(normalizedQuery) ||
-        v.message.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [volunteers, domainFilter, countryFilter, normalizedQuery]);
+  const filteredVolunteers = useMemo(
+    () => filterVolunteerRows(volunteers, domainFilter, countryFilter, searchQuery),
+    [volunteers, domainFilter, countryFilter, searchQuery]
+  );
 
-  const filteredDonations = useMemo(() => {
-    return donations.filter((d) => {
-      if (
-        countryFilter !== 'Tous' &&
-        (d.country ?? '').trim().toLowerCase() !== countryFilter.toLowerCase()
-      ) {
-        return false;
-      }
-      if (!normalizedQuery) return true;
-      return (
-        d.name.toLowerCase().includes(normalizedQuery) ||
-        d.email.toLowerCase().includes(normalizedQuery) ||
-        d.whatsapp.toLowerCase().includes(normalizedQuery) ||
-        (d.country ?? '').toLowerCase().includes(normalizedQuery) ||
-        d.amount.toLowerCase().includes(normalizedQuery) ||
-        d.currency.toLowerCase().includes(normalizedQuery) ||
-        d.donationType.toLowerCase().includes(normalizedQuery) ||
-        d.message.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [donations, countryFilter, normalizedQuery]);
+  const filteredDonations = useMemo(
+    () => filterDonationRows(donations, countryFilter, searchQuery),
+    [donations, countryFilter, searchQuery]
+  );
 
-  const filteredContacts = useMemo(() => {
-    return contacts.filter((c) => {
-      if (
-        countryFilter !== 'Tous' &&
-        (c.country ?? '').trim().toLowerCase() !== countryFilter.toLowerCase()
-      ) {
-        return false;
-      }
-      if (!normalizedQuery) return true;
-      return (
-        c.name.toLowerCase().includes(normalizedQuery) ||
-        c.email.toLowerCase().includes(normalizedQuery) ||
-        (c.whatsapp ?? '').toLowerCase().includes(normalizedQuery) ||
-        (c.country ?? '').toLowerCase().includes(normalizedQuery) ||
-        c.subject.toLowerCase().includes(normalizedQuery) ||
-        c.message.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [contacts, countryFilter, normalizedQuery]);
+  const filteredContacts = useMemo(
+    () => filterContactRows(contacts, countryFilter, searchQuery),
+    [contacts, countryFilter, searchQuery]
+  );
 
   const donationSummary = useMemo(() => {
     const moneyCount = donations.filter((d) => d.donationType === 'Argent').length;
@@ -633,89 +590,117 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
     return record ? { kind: 'contact' as const, record } : null;
   }, [selectedDetailRef, volunteers, donations, contacts]);
 
-  const handleExportCsv = () => {
-    let headers: string[] = [];
-    let rows: string[][] = [];
-    let filename = 'export.csv';
+  const handleExportPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    setActionError('');
 
-    if (activeTab === 'volunteers') {
-      filename = 'volontaires-mission-volontaire.csv';
-      headers = [
-        'Date',
-        'Nom complet',
-        'Email',
-        'Téléphone',
-        'Pays',
-        'Ville',
-        'Domaine',
-        'Statut',
-        'Message',
-      ];
-      rows = filteredVolunteers.map((v) => [
-        formatDateFr(v.createdAtMs),
-        v.fullName,
-        v.email,
-        v.whatsapp,
-        v.country,
-        v.city,
-        v.domain,
-        v.status,
-        v.message,
-      ]);
-    } else if (activeTab === 'donations') {
-      filename = 'dons-mission-volontaire.csv';
-      headers = [
-        'Date',
-        'Nom du donateur',
-        'Téléphone / WhatsApp',
-        'Pays',
-        'Email',
-        'Montant',
-        'Monnaie',
-        'Type de don',
-        'Message',
-      ];
-      rows = filteredDonations.map((d) => [
-        formatDateFr(d.createdAtMs),
-        d.name,
-        d.whatsapp || '',
-        d.country || '',
-        d.email,
-        formatDonationAmountDisplay(d.amount, d.currency),
-        formatCurrencyLabel(d.currency),
-        d.donationType,
-        d.message,
-      ]);
-    } else {
-      filename = 'contacts-mission-volontaire.csv';
-      headers = ['Date', 'Nom', 'Email', 'Téléphone / WhatsApp', 'Pays', 'Sujet', 'Statut', 'Message'];
-      rows = filteredContacts.map((c) => [
-        formatDateFr(c.createdAtMs),
-        c.name,
-        c.email,
-        c.whatsapp || '',
-        c.country || '',
-        c.subject,
-        isContactRead(c) ? 'Lu' : 'Non lu',
-        c.message,
-      ]);
+    try {
+      const hasSharedFilter =
+        countryFilter !== 'Tous' || searchQuery.trim() !== '';
+
+      if (activeTab === 'volunteers') {
+        let latestRows = volunteers;
+        try {
+          latestRows = await fetchVolunteersOnce();
+          setVolunteers(latestRows);
+        } catch {
+          latestRows = volunteers;
+        }
+
+        const latestFiltered = filterVolunteerRows(
+          latestRows,
+          domainFilter,
+          countryFilter,
+          searchQuery
+        );
+        const hasFilter = hasSharedFilter || domainFilter !== 'Tous';
+
+        if (latestFiltered.length === 0 && latestRows.length > 0 && hasFilter) {
+          setPendingEmptyPdf({ kind: 'volunteers', allRows: latestRows });
+          return;
+        }
+
+        const filters = hasFilter
+          ? { countryFilter, domainFilter, searchQuery }
+          : undefined;
+        const { doc, filename } = buildVolunteersPdf(latestFiltered, filters);
+        doc.save(filename);
+      } else if (activeTab === 'donations') {
+        let latestRows = donations;
+        try {
+          latestRows = await fetchDonationsOnce();
+          setDonations(latestRows);
+        } catch {
+          latestRows = donations;
+        }
+
+        const latestFiltered = filterDonationRows(
+          latestRows,
+          countryFilter,
+          searchQuery
+        );
+
+        if (latestFiltered.length === 0 && latestRows.length > 0 && hasSharedFilter) {
+          setPendingEmptyPdf({ kind: 'donations', allRows: latestRows });
+          return;
+        }
+
+        const filters = hasSharedFilter
+          ? { countryFilter, searchQuery }
+          : undefined;
+        const { doc, filename } = buildDonationsPdf(latestFiltered, filters);
+        doc.save(filename);
+      } else {
+        let latestRows = contacts;
+        try {
+          latestRows = await fetchContactsOnce();
+          setContacts(latestRows);
+        } catch {
+          latestRows = contacts;
+        }
+
+        const latestFiltered = filterContactRows(
+          latestRows,
+          countryFilter,
+          searchQuery
+        );
+
+        if (latestFiltered.length === 0 && latestRows.length > 0 && hasSharedFilter) {
+          setPendingEmptyPdf({ kind: 'contacts', allRows: latestRows });
+          return;
+        }
+
+        const filters = hasSharedFilter
+          ? { countryFilter, searchQuery }
+          : undefined;
+        const { doc, filename } = buildContactsPdf(latestFiltered, filters);
+        doc.save(filename);
+      }
+    } catch {
+      setActionError('Impossible de générer le fichier PDF pour le moment.');
+    } finally {
+      setExportingPdf(false);
     }
+  };
 
-    const csvContent =
-      '\uFEFF' +
-      [headers.map(escapeCsvCell).join(';'), ...rows.map((r) => r.map(escapeCsvCell).join(';'))].join(
-        '\n'
-      );
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const handleConfirmExportAllPdf = () => {
+    if (!pendingEmptyPdf) return;
+    try {
+      if (pendingEmptyPdf.kind === 'volunteers') {
+        const { doc, filename } = buildVolunteersPdf(pendingEmptyPdf.allRows);
+        doc.save(filename);
+      } else if (pendingEmptyPdf.kind === 'donations') {
+        const { doc, filename } = buildDonationsPdf(pendingEmptyPdf.allRows);
+        doc.save(filename);
+      } else {
+        const { doc, filename } = buildContactsPdf(pendingEmptyPdf.allRows);
+        doc.save(filename);
+      }
+      setPendingEmptyPdf(null);
+    } catch {
+      setActionError('Impossible de générer le fichier PDF pour le moment.');
+    }
   };
 
   if (authChecking) {
@@ -1078,11 +1063,21 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
 
               <button
                 type="button"
-                onClick={handleExportCsv}
-                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-sm font-medium text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                disabled={exportingPdf || currentLoading}
+                onClick={handleExportPdf}
+                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-sm font-medium text-stone-700 bg-white hover:bg-stone-50 disabled:opacity-60 disabled:cursor-not-allowed border border-stone-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                <Download className="w-4 h-4" />
-                Exporter CSV
+                {exportingPdf ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-800" />
+                    Export PDF...
+                  </>
+                ) : (
+                  <>
+                    <FileText className="w-4 h-4 text-red-600" />
+                    Exporter PDF
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -2370,6 +2365,61 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                     <span>Supprimer</span>
                   </>
                 )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* EMPTY FILTER PDF EXPORT CONFIRMATION MODAL */}
+      {pendingEmptyPdf && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[60] bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingEmptyPdf(null)}
+        >
+          <div
+            className="bg-white border border-stone-200 rounded-2xl max-w-md w-full p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-stone-950">
+                  Exporter en PDF
+                </h2>
+                <p className="text-sm text-stone-600 mt-1">
+                  {pendingEmptyPdf.kind === 'volunteers'
+                    ? 'Aucun résultat avec ce filtre, voulez-vous exporter tous les volontaires ?'
+                    : pendingEmptyPdf.kind === 'donations'
+                    ? 'Aucun résultat avec ce filtre, voulez-vous exporter tous les dons ?'
+                    : 'Aucun résultat avec ce filtre, voulez-vous exporter tous les contacts ?'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingEmptyPdf(null)}
+                aria-label="Fermer"
+                className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingEmptyPdf(null)}
+                className="px-4 py-2 text-sm font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors"
+              >
+                Non
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmExportAllPdf}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors"
+              >
+                <FileText className="w-4 h-4" />
+                <span>Oui</span>
               </button>
             </div>
           </div>

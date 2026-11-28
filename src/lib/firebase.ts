@@ -38,6 +38,9 @@ interface FirestoreModule {
   updateDoc: (docRef: unknown, data: Record<string, unknown>) => Promise<void>;
   deleteDoc: (docRef: unknown) => Promise<void>;
   serverTimestamp: () => unknown;
+  getDocs: (
+    ref: unknown
+  ) => Promise<{ docs: Array<{ id: string; data: () => Record<string, unknown> }> }>;
   onSnapshot: (
     ref: unknown,
     onNext: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void,
@@ -271,6 +274,81 @@ export function subscribeAuthState(
   };
 }
 
+function mapVolunteerDoc(doc: { id: string; data: () => Record<string, unknown> }): VolunteerRecord {
+  const d = doc.data();
+  return {
+    id: doc.id,
+    fullName: String(d.fullName ?? d.nom ?? ''),
+    email: String(d.email ?? ''),
+    whatsapp: String(d.whatsapp ?? d.telephone ?? ''),
+    country: String(d.country ?? d.pays ?? ''),
+    city: String(d.city ?? d.ville ?? ''),
+    domain: (String(d.domain ?? d.domaine ?? 'Santé') as VolunteerDomain),
+    message: String(d.message ?? ''),
+    status: normalizeVolunteerStatus(d.status ?? d.statut),
+    read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
+    createdAtMs: extractCreatedAtMs(d.createdAt),
+  };
+}
+
+function mapDonationDoc(doc: { id: string; data: () => Record<string, unknown> }): DonationRecord {
+  const d = doc.data();
+  const amount = String(d.amount ?? d.montant ?? '');
+  const message = String(d.message ?? '');
+  return {
+    id: doc.id,
+    name: String(d.name ?? d.nom ?? ''),
+    email: String(d.email ?? ''),
+    whatsapp: String(d.whatsapp ?? d.phone ?? d.telephone ?? d.tel ?? d.numero ?? ''),
+    country: String(d.country ?? d.pays ?? ''),
+    amount,
+    currency: normalizeDonationCurrency(d.currency ?? d.monnaie ?? d.devise, amount),
+    message,
+    donationType: resolveDonationType(d.donationType ?? d.type ?? d.typeDon, amount, message),
+    read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
+    createdAtMs: extractCreatedAtMs(d.createdAt),
+  };
+}
+
+function mapContactDoc(doc: { id: string; data: () => Record<string, unknown> }): ContactRecord {
+  const d = doc.data();
+  return {
+    id: doc.id,
+    name: String(d.name ?? d.nom ?? ''),
+    email: String(d.email ?? ''),
+    country: String(d.country ?? d.pays ?? ''),
+    whatsapp: String(d.whatsapp ?? d.phone ?? d.telephone ?? d.tel ?? d.numero ?? ''),
+    subject: String(d.subject ?? d.sujet ?? ''),
+    message: String(d.message ?? ''),
+    read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
+    createdAtMs: extractCreatedAtMs(d.createdAt),
+  };
+}
+
+export async function fetchVolunteersOnce(): Promise<VolunteerRecord[]> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  const snapshot = await firestoreMod.getDocs(firestoreMod.collection(db, 'volunteers'));
+  const rows = snapshot.docs.map(mapVolunteerDoc);
+  rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+  return rows;
+}
+
+export async function fetchDonationsOnce(): Promise<DonationRecord[]> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  const snapshot = await firestoreMod.getDocs(firestoreMod.collection(db, 'donations'));
+  const rows = snapshot.docs.map(mapDonationDoc);
+  rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+  return rows;
+}
+
+export async function fetchContactsOnce(): Promise<ContactRecord[]> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  const snapshot = await firestoreMod.getDocs(firestoreMod.collection(db, 'contacts'));
+  const rows = snapshot.docs.map(mapContactDoc);
+  rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+  return rows;
+}
+
 export function subscribeVolunteers(
   onData: (rows: VolunteerRecord[]) => void,
   onError: (message: string) => void
@@ -285,22 +363,7 @@ export function subscribeVolunteers(
         firestoreMod.collection(db, 'volunteers'),
         (snapshot) => {
           if (cancelled) return;
-          const rows: VolunteerRecord[] = snapshot.docs.map((doc) => {
-            const d = doc.data();
-            return {
-              id: doc.id,
-              fullName: String(d.fullName ?? d.nom ?? ''),
-              email: String(d.email ?? ''),
-              whatsapp: String(d.whatsapp ?? d.telephone ?? ''),
-              country: String(d.country ?? d.pays ?? ''),
-              city: String(d.city ?? d.ville ?? ''),
-              domain: (String(d.domain ?? d.domaine ?? 'Santé') as VolunteerDomain),
-              message: String(d.message ?? ''),
-              status: normalizeVolunteerStatus(d.status ?? d.statut),
-              read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
-              createdAtMs: extractCreatedAtMs(d.createdAt),
-            };
-          });
+          const rows = snapshot.docs.map(mapVolunteerDoc);
           rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
           onData(rows);
         },
@@ -334,24 +397,7 @@ export function subscribeDonations(
         firestoreMod.collection(db, 'donations'),
         (snapshot) => {
           if (cancelled) return;
-          const rows: DonationRecord[] = snapshot.docs.map((doc) => {
-            const d = doc.data();
-            const amount = String(d.amount ?? d.montant ?? '');
-            const message = String(d.message ?? '');
-            return {
-              id: doc.id,
-              name: String(d.name ?? d.nom ?? ''),
-              email: String(d.email ?? ''),
-              whatsapp: String(d.whatsapp ?? d.phone ?? d.telephone ?? d.tel ?? d.numero ?? ''),
-              country: String(d.country ?? d.pays ?? ''),
-              amount,
-              currency: normalizeDonationCurrency(d.currency ?? d.monnaie ?? d.devise, amount),
-              message,
-              donationType: resolveDonationType(d.donationType ?? d.type ?? d.typeDon, amount, message),
-              read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
-              createdAtMs: extractCreatedAtMs(d.createdAt),
-            };
-          });
+          const rows = snapshot.docs.map(mapDonationDoc);
           rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
           onData(rows);
         },
@@ -385,20 +431,7 @@ export function subscribeContacts(
         firestoreMod.collection(db, 'contacts'),
         (snapshot) => {
           if (cancelled) return;
-          const rows: ContactRecord[] = snapshot.docs.map((doc) => {
-            const d = doc.data();
-            return {
-              id: doc.id,
-              name: String(d.name ?? d.nom ?? ''),
-              email: String(d.email ?? ''),
-              country: String(d.country ?? d.pays ?? ''),
-              whatsapp: String(d.whatsapp ?? d.phone ?? d.telephone ?? d.tel ?? d.numero ?? ''),
-              subject: String(d.subject ?? d.sujet ?? ''),
-              message: String(d.message ?? ''),
-              read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
-              createdAtMs: extractCreatedAtMs(d.createdAt),
-            };
-          });
+          const rows = snapshot.docs.map(mapContactDoc);
           rows.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
           onData(rows);
         },
