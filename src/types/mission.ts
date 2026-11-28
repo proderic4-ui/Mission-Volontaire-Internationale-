@@ -1,4 +1,16 @@
-export type VolunteerDomain = 'Santé' | 'Éducation' | 'Environnement' | 'Construction';
+export type VolunteerDomain =
+  | 'Environnement'
+  | 'Social & Culture'
+  | 'Enfance'
+  | 'Santé'
+  | 'Éducation'
+  | 'Agriculture'
+  | 'Écotourisme'
+  | 'Construction';
+
+export type VolunteerStatus = 'Nouveau' | 'Contacté' | 'Accepté' | 'Refusé';
+
+export type DonationType = 'Argent' | 'Matériel';
 
 export interface VolunteerPayload {
   fullName: string;
@@ -12,6 +24,7 @@ export interface VolunteerPayload {
 
 export interface VolunteerRecord extends VolunteerPayload {
   id: string;
+  status: VolunteerStatus;
   createdAtMs: number | null;
 }
 
@@ -20,11 +33,13 @@ export interface DonationPayload {
   whatsapp: string;
   amount: string;
   message: string;
+  donationType?: DonationType;
 }
 
 export interface DonationRecord extends DonationPayload {
   id: string;
   country?: string;
+  donationType: DonationType;
   createdAtMs: number | null;
 }
 
@@ -37,6 +52,7 @@ export interface ContactPayload {
 
 export interface ContactRecord extends ContactPayload {
   id: string;
+  read: boolean;
   createdAtMs: number | null;
 }
 

@@ -4,9 +4,11 @@ import type {
   ContactRecord,
   DonationPayload,
   DonationRecord,
+  DonationType,
   VolunteerDomain,
   VolunteerPayload,
   VolunteerRecord,
+  VolunteerStatus,
 } from '../types/mission';
 
 const firebaseConfig = {
@@ -30,7 +32,10 @@ interface FirebaseAppModule {
 interface FirestoreModule {
   getFirestore: (app: unknown) => unknown;
   collection: (db: unknown, path: string) => unknown;
+  doc: (db: unknown, path: string, id: string) => unknown;
   addDoc: (colRef: unknown, data: Record<string, unknown>) => Promise<{ id: string }>;
+  updateDoc: (docRef: unknown, data: Record<string, unknown>) => Promise<void>;
+  deleteDoc: (docRef: unknown) => Promise<void>;
   serverTimestamp: () => unknown;
   onSnapshot: (
     ref: unknown,
@@ -100,6 +105,37 @@ function extractCreatedAtMs(value: unknown): number | null {
     }
   }
   return null;
+}
+
+function normalizeVolunteerStatus(value: unknown): VolunteerStatus {
+  const str = String(value ?? '').trim();
+  if (str === 'Contacté' || str === 'Accepté' || str === 'Refusé' || str === 'Nouveau') {
+    return str;
+  }
+  return 'Nouveau';
+}
+
+function resolveDonationType(
+  rawType: unknown,
+  amount: string,
+  message: string
+): DonationType {
+  const explicit = String(rawType ?? '').trim().toLowerCase();
+  if (explicit === 'matériel' || explicit === 'materiel') return 'Matériel';
+  if (explicit === 'argent') return 'Argent';
+
+  const combined = `${amount} ${message}`.toLowerCase();
+  const hasDigits = /\d/.test(amount);
+  const mentionsMaterial =
+    /\b(mat[ée]riel|fourniture|cahier|livre|v[êe]tement|don en nature|équipement|equipement|m[ée]dicament|outil)\b/i.test(
+      amount
+    ) ||
+    (!hasDigits &&
+      /\b(mat[ée]riel|fourniture|cahier|livre|v[êe]tement|don en nature|équipement|equipement)\b/i.test(
+        combined
+      ));
+
+  return mentionsMaterial && !hasDigits ? 'Matériel' : 'Argent';
 }
 
 export async function submitVolunteer(payload: VolunteerPayload): Promise<string> {
@@ -207,6 +243,7 @@ export function subscribeVolunteers(
               city: String(d.city ?? d.ville ?? ''),
               domain: (String(d.domain ?? d.domaine ?? 'Santé') as VolunteerDomain),
               message: String(d.message ?? ''),
+              status: normalizeVolunteerStatus(d.status ?? d.statut),
               createdAtMs: extractCreatedAtMs(d.createdAt),
             };
           });
@@ -245,13 +282,16 @@ export function subscribeDonations(
           if (cancelled) return;
           const rows: DonationRecord[] = snapshot.docs.map((doc) => {
             const d = doc.data();
+            const amount = String(d.amount ?? d.montant ?? '');
+            const message = String(d.message ?? '');
             return {
               id: doc.id,
               name: String(d.name ?? d.nom ?? ''),
               whatsapp: String(d.whatsapp ?? d.telephone ?? ''),
-              amount: String(d.amount ?? d.montant ?? ''),
+              amount,
               country: d.country ? String(d.country) : d.pays ? String(d.pays) : undefined,
-              message: String(d.message ?? ''),
+              message,
+              donationType: resolveDonationType(d.donationType ?? d.type ?? d.typeDon, amount, message),
               createdAtMs: extractCreatedAtMs(d.createdAt),
             };
           });
@@ -296,6 +336,7 @@ export function subscribeContacts(
               email: String(d.email ?? ''),
               subject: String(d.subject ?? d.sujet ?? ''),
               message: String(d.message ?? ''),
+              read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
               createdAtMs: extractCreatedAtMs(d.createdAt),
             };
           });
@@ -316,6 +357,42 @@ export function subscribeContacts(
     cancelled = true;
     unsubscribe();
   };
+}
+
+export async function updateVolunteerStatus(id: string, status: VolunteerStatus): Promise<void> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  try {
+    await firestoreMod.updateDoc(firestoreMod.doc(db, 'volunteers', id), { status });
+  } catch (err) {
+    throw new Error(formatFirestoreError(err));
+  }
+}
+
+export async function deleteVolunteer(id: string): Promise<void> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  try {
+    await firestoreMod.deleteDoc(firestoreMod.doc(db, 'volunteers', id));
+  } catch (err) {
+    throw new Error(formatFirestoreError(err));
+  }
+}
+
+export async function updateContactRead(id: string, read: boolean): Promise<void> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  try {
+    await firestoreMod.updateDoc(firestoreMod.doc(db, 'contacts', id), { read });
+  } catch (err) {
+    throw new Error(formatFirestoreError(err));
+  }
+}
+
+export async function deleteContact(id: string): Promise<void> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  try {
+    await firestoreMod.deleteDoc(firestoreMod.doc(db, 'contacts', id));
+  } catch (err) {
+    throw new Error(formatFirestoreError(err));
+  }
 }
 
 function formatFirestoreError(err: unknown): string {
