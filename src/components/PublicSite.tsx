@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
@@ -109,6 +109,32 @@ const MAIN_MISSIONS = [
 
 export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
   const shouldReduceMotion = useReducedMotion();
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    setIsMobile(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const stepDelay = (desktopDelay: number) =>
+    shouldReduceMotion ? 0 : isMobile ? desktopDelay * 0.35 : desktopDelay;
+
+  const textRevealProps = (delay: number) => ({
+    initial: shouldReduceMotion
+      ? { opacity: 1, y: 0 }
+      : { opacity: 0, y: isMobile ? 10 : 18 },
+    whileInView: { opacity: 1, y: 0 },
+    viewport: { once: true, amount: 0.08 },
+    transition: {
+      duration: shouldReduceMotion ? 0 : isMobile ? 0.45 : 0.65,
+      delay: stepDelay(delay),
+      ease: 'easeOut' as const,
+    },
+  });
 
   // Volunteer form state
   const [volFullName, setVolFullName] = useState('');
@@ -407,52 +433,104 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
         </section>
 
         {/* MISSION & VALEURS */}
-        <section id="mission" className="bg-emerald-950 text-stone-100 py-16 lg:py-24">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="grid lg:grid-cols-12 gap-10 lg:gap-16 items-start">
-              <div className="lg:col-span-5">
-                <p className="text-sm font-medium text-orange-400 tracking-wide mb-3">
-                  Notre mission &amp; nos valeurs
-                </p>
-                <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white [text-wrap:balance] mb-5">
-                  Une solidarité concrète, co-construite avec les villages et associations locales.
-                </h2>
-                <p className="text-base text-emerald-100/85 leading-relaxed tracking-wide">
-                  Nous n’imposons jamais de solutions toutes faites. Chaque mission répond à un besoin identifié par nos partenaires locaux, avec un transfert réel de compétences et un suivi mesurable après le départ des volontaires.
-                </p>
-              </div>
-
-              <div className="lg:col-span-7 divide-y divide-emerald-800/80 border-y border-emerald-800/80">
-                <div className="py-6 first:pt-2">
-                  <h3 className="font-display text-lg font-semibold text-white tracking-wide mb-2">
-                    01. Proximité, écoute et dignité
-                  </h3>
-                  <p className="text-sm sm:text-base text-emerald-100/80 leading-relaxed">
-                    Nos volontaires travaillent sous la coordination des équipes locales — infirmiers, enseignants, agronomes et chefs de chantier — dans le respect absolu des cultures et des priorités du territoire.
-                  </p>
+        <motion.div
+          initial={
+            shouldReduceMotion
+              ? { opacity: 1, y: 0, scale: 1 }
+              : { opacity: 0, y: isMobile ? 12 : 30, scale: isMobile ? 0.99 : 0.98 }
+          }
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
+          viewport={{ once: true, amount: 0.08 }}
+          transition={{
+            duration: shouldReduceMotion ? 0 : isMobile ? 0.55 : 1,
+            ease: 'easeOut',
+          }}
+        >
+          <section
+            id="mission"
+            className="bg-emerald-950 text-white py-16 lg:py-24 md:transition-[transform,box-shadow] md:duration-[400ms] md:ease-out md:hover:-translate-y-[3px] md:hover:shadow-[0_24px_48px_-12px_rgba(2,44,34,0.45)]"
+          >
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+              <div className="grid lg:grid-cols-12 gap-10 lg:gap-16 items-start">
+                <div className="lg:col-span-5">
+                  <motion.p
+                    {...textRevealProps(0.15)}
+                    className="text-base sm:text-lg text-white leading-relaxed tracking-wide"
+                  >
+                    Mission Volontaire Internationale (MVI) est une association franco-togolaise créée en 2008. Gérée par de jeunes bénévoles, elle est laïque, sans but lucratif et ouverte à tous. Son objectif est d&apos;aider les familles défavorisées et de protéger l&apos;environnement.
+                  </motion.p>
                 </div>
 
-                <div className="py-6">
-                  <h3 className="font-display text-lg font-semibold text-white tracking-wide mb-2">
-                    02. Transparence et redevabilité
-                  </h3>
-                  <p className="text-sm sm:text-base text-emerald-100/80 leading-relaxed">
-                    Chaque don et chaque mission fait l’objet d’un suivi documenté. Les ressources financières servent directement à l’achat de fournitures, de matériel médical, d’arbres ou de matériaux locaux.
-                  </p>
-                </div>
+                <div className="lg:col-span-7 divide-y divide-emerald-800/80 border-y border-emerald-800/80">
+                  <div className="py-6 first:pt-2">
+                    <motion.h2
+                      {...textRevealProps(0.3)}
+                      className="font-display text-xl sm:text-2xl font-bold text-white tracking-wide mb-4"
+                    >
+                      Nos 4 missions principales
+                    </motion.h2>
+                    <ul className="list-disc pl-5 space-y-2.5 text-base text-white/95 leading-relaxed">
+                      <motion.li {...textRevealProps(0.42)}>
+                        Former les jeunes aux enjeux de l&apos;environnement.
+                      </motion.li>
+                      <motion.li {...textRevealProps(0.54)}>
+                        Aider les enfants et les familles en difficulté.
+                      </motion.li>
+                      <motion.li {...textRevealProps(0.66)}>
+                        Éduquer les communautés aux gestes écologiques.
+                      </motion.li>
+                      <motion.li {...textRevealProps(0.78)}>
+                        Agir sur le terrain grâce aux bénévoles.
+                      </motion.li>
+                    </ul>
+                  </div>
 
-                <div className="py-6 last:pb-2">
-                  <h3 className="font-display text-lg font-semibold text-white tracking-wide mb-2">
-                    03. Autonomie et pérennité
-                  </h3>
-                  <p className="text-sm sm:text-base text-emerald-100/80 leading-relaxed">
-                    Construire un puits ou équiper une école n’a de sens que si la communauté dispose des outils et de la formation pour en assurer l’entretien sur le long terme.
-                  </p>
+                  <div className="py-6 space-y-4">
+                    <motion.h2
+                      {...textRevealProps(0.9)}
+                      className="font-display text-xl sm:text-2xl font-bold text-white tracking-wide"
+                    >
+                      Nos domaines d&apos;action
+                    </motion.h2>
+                    <motion.p
+                      {...textRevealProps(1.02)}
+                      className="text-base text-white/95 leading-relaxed"
+                    >
+                      MVI organise des missions de bénévolat, des chantiers solidaires et des stages au Togo dans plusieurs secteurs :
+                    </motion.p>
+                    <motion.p
+                      {...textRevealProps(1.14)}
+                      className="text-base text-white/95 leading-relaxed"
+                    >
+                      Environnement : agriculture écologique, reboisement avec les habitants et écotourisme.
+                    </motion.p>
+                    <motion.p
+                      {...textRevealProps(1.26)}
+                      className="text-base text-white/95 leading-relaxed"
+                    >
+                      Social &amp; Culture : aide à l&apos;enfance, gestion de projets et activités artistiques.
+                    </motion.p>
+                  </div>
+
+                  <div className="py-6 last:pb-2 space-y-4 text-base text-white/95 leading-relaxed">
+                    <motion.p {...textRevealProps(1.38)}>
+                      Nos projets s&apos;adressent à tout le monde (étudiants, professionnels, familles, retraités). Aucune compétence particulière n&apos;est requise : chaque personne peut apporter son aide.
+                    </motion.p>
+                    <motion.p {...textRevealProps(1.5)}>
+                      Utilité réelle : Nous travaillons avec des écoles, des hôpitaux et des associations locales pour répondre aux vrais besoins du terrain.
+                    </motion.p>
+                    <motion.p {...textRevealProps(1.62)}>
+                      Suivi complet : Nous vous accompagnons avant votre départ pour préparer la mission, puis notre équipe locale vous encadre sur place pour assurer votre sécurité.
+                    </motion.p>
+                    <motion.p {...textRevealProps(1.74)}>
+                      La MVI intervient régulièrement auprès de la population, dans un esprit de participation active et de résolution des problèmes. L&apos;action de MVI en Environnement repose en grande partie sur la production de pépinières pouvant servir aux reboisements, elle compte notamment sur l&apos;engagement des membres et des volontaires de tout bord.
+                    </motion.p>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </motion.div>
 
         {/* DOMAINES D'ACTION & GALERIE DE TERRAIN */}
         <section id="domaines" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
