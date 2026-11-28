@@ -18,8 +18,11 @@ import {
 } from 'lucide-react';
 import { Navbar } from './Navbar';
 import { ImageWithFallback } from './ImageWithFallback';
+import { CountrySelect } from './CountrySelect';
+import { PhoneInputWithDialCode } from './PhoneInputWithDialCode';
+import { formatFullPhoneNumber } from '../lib/countries';
 import { submitContact, submitDonation, submitVolunteer } from '../lib/firebase';
-import type { VolunteerDomain } from '../types/mission';
+import type { DonationCurrency, VolunteerDomain } from '../types/mission';
 
 interface PublicSiteProps {
   onNavigateAdmin: () => void;
@@ -140,7 +143,7 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
   const [volFullName, setVolFullName] = useState('');
   const [volEmail, setVolEmail] = useState('');
   const [volWhatsapp, setVolWhatsapp] = useState('');
-  const [volCountry, setVolCountry] = useState('');
+  const [volCountry, setVolCountry] = useState('Togo');
   const [volCity, setVolCity] = useState('');
   const [volDomain, setVolDomain] = useState<VolunteerDomain>('Santé');
   const [volMessage, setVolMessage] = useState('');
@@ -149,8 +152,11 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
 
   // Donation form state
   const [donName, setDonName] = useState('');
+  const [donEmail, setDonEmail] = useState('');
   const [donWhatsapp, setDonWhatsapp] = useState('');
+  const [donCountry, setDonCountry] = useState('Togo');
   const [donAmount, setDonAmount] = useState('');
+  const [donCurrency, setDonCurrency] = useState<DonationCurrency>('FCFA');
   const [donMessage, setDonMessage] = useState('');
   const [donStatus, setDonStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [donFeedback, setDonFeedback] = useState('');
@@ -158,6 +164,8 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
   // Contact form state
   const [conName, setConName] = useState('');
   const [conEmail, setConEmail] = useState('');
+  const [conCountry, setConCountry] = useState('Togo');
+  const [conWhatsapp, setConWhatsapp] = useState('');
   const [conSubject, setConSubject] = useState('');
   const [conMessage, setConMessage] = useState('');
   const [conStatus, setConStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
@@ -173,7 +181,8 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
 
   const handleVolunteerSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!volFullName.trim() || !volEmail.trim() || !volWhatsapp.trim() || !volCountry.trim() || !volCity.trim()) {
+    const fullPhone = formatFullPhoneNumber(volCountry, volWhatsapp);
+    if (!volFullName.trim() || !volEmail.trim() || !volCountry.trim() || !fullPhone || !volCity.trim()) {
       setVolStatus('error');
       setVolFeedback('Veuillez renseigner tous les champs obligatoires.');
       return;
@@ -185,7 +194,7 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
       await submitVolunteer({
         fullName: volFullName,
         email: volEmail,
-        whatsapp: volWhatsapp,
+        whatsapp: fullPhone,
         country: volCountry,
         city: volCity,
         domain: volDomain,
@@ -198,7 +207,7 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
       setVolFullName('');
       setVolEmail('');
       setVolWhatsapp('');
-      setVolCountry('');
+      setVolCountry('Togo');
       setVolCity('');
       setVolMessage('');
     } catch {
@@ -211,9 +220,10 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
 
   const handleDonationSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!donName.trim() || !donWhatsapp.trim() || !donAmount.trim()) {
+    const fullPhone = formatFullPhoneNumber(donCountry, donWhatsapp);
+    if (!donName.trim() || !donEmail.trim() || !donCountry.trim() || !fullPhone || !donAmount.trim()) {
       setDonStatus('error');
-      setDonFeedback('Veuillez renseigner votre nom, votre numéro WhatsApp et le montant souhaité.');
+      setDonFeedback('Veuillez renseigner votre nom, votre email, votre pays, votre numéro de téléphone / WhatsApp et le montant souhaité.');
       return;
     }
 
@@ -222,17 +232,31 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
     try {
       await submitDonation({
         name: donName,
-        whatsapp: donWhatsapp,
+        email: donEmail,
+        whatsapp: fullPhone,
+        country: donCountry,
         amount: donAmount,
+        currency: donCurrency,
         message: donMessage,
       });
+      const currencySymbol =
+        donCurrency === 'EUR'
+          ? '€'
+          : donCurrency === 'USD'
+          ? '$'
+          : donCurrency === 'GBP'
+          ? '£'
+          : donCurrency;
       setDonStatus('success');
       setDonFeedback(
-        `Merci ${donName.trim()} ! Votre intention de don (${donAmount.trim()}) a bien été enregistrée. Notre équipe vous contactera prochainement sur WhatsApp.`
+        `Merci ${donName.trim()} ! Votre intention de don (${donAmount.trim()} ${currencySymbol}) a bien été enregistrée. Notre équipe vous contactera prochainement via WhatsApp ou email.`
       );
       setDonName('');
+      setDonEmail('');
       setDonWhatsapp('');
+      setDonCountry('Togo');
       setDonAmount('');
+      setDonCurrency('FCFA');
       setDonMessage('');
     } catch {
       setDonStatus('error');
@@ -244,9 +268,10 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
 
   const handleContactSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!conName.trim() || !conEmail.trim() || !conMessage.trim()) {
+    const fullPhone = formatFullPhoneNumber(conCountry, conWhatsapp);
+    if (!conName.trim() || !conEmail.trim() || !conCountry.trim() || !fullPhone || !conMessage.trim()) {
       setConStatus('error');
-      setConFeedback('Veuillez renseigner votre nom, votre email et votre message.');
+      setConFeedback('Veuillez renseigner votre nom, votre email, votre pays, votre numéro de téléphone / WhatsApp et votre message.');
       return;
     }
 
@@ -256,6 +281,8 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
       await submitContact({
         name: conName,
         email: conEmail,
+        country: conCountry,
+        whatsapp: fullPhone,
         subject: conSubject || 'Demande générale',
         message: conMessage,
       });
@@ -263,6 +290,8 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
       setConFeedback('Votre message a bien été transmis à notre équipe. Nous vous répondrons rapidement.');
       setConName('');
       setConEmail('');
+      setConCountry('Togo');
+      setConWhatsapp('');
       setConSubject('');
       setConMessage('');
     } catch {
@@ -671,16 +700,44 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
 
                   <div className="grid sm:grid-cols-2 gap-5">
                     <div>
+                      <label htmlFor="vol-country" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Pays *
+                      </label>
+                      <CountrySelect
+                        id="vol-country"
+                        value={volCountry}
+                        onChange={setVolCountry}
+                        variant="white"
+                      />
+                    </div>
+
+                    <div>
                       <label htmlFor="vol-whatsapp" className="block text-sm font-medium text-stone-800 mb-1.5">
-                        Téléphone WhatsApp *
+                        Numéro de téléphone / WhatsApp *
+                      </label>
+                      <PhoneInputWithDialCode
+                        id="vol-whatsapp"
+                        country={volCountry}
+                        value={volWhatsapp}
+                        onChange={setVolWhatsapp}
+                        placeholder="90 00 00 00"
+                        variant="white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-5">
+                    <div>
+                      <label htmlFor="vol-city" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Ville *
                       </label>
                       <input
-                        id="vol-whatsapp"
-                        type="tel"
+                        id="vol-city"
+                        type="text"
                         required
-                        value={volWhatsapp}
-                        onChange={(e) => setVolWhatsapp(e.target.value)}
-                        placeholder="Votre numéro WhatsApp"
+                        value={volCity}
+                        onChange={(e) => setVolCity(e.target.value)}
+                        placeholder="Votre ville"
                         className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
                       />
                     </div>
@@ -700,38 +757,6 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
                         <option value="Environnement">Environnement</option>
                         <option value="Construction">Construction</option>
                       </select>
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-5">
-                    <div>
-                      <label htmlFor="vol-country" className="block text-sm font-medium text-stone-800 mb-1.5">
-                        Pays *
-                      </label>
-                      <input
-                        id="vol-country"
-                        type="text"
-                        required
-                        value={volCountry}
-                        onChange={(e) => setVolCountry(e.target.value)}
-                        placeholder="Votre pays"
-                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="vol-city" className="block text-sm font-medium text-stone-800 mb-1.5">
-                        Ville *
-                      </label>
-                      <input
-                        id="vol-city"
-                        type="text"
-                        required
-                        value={volCity}
-                        onChange={(e) => setVolCity(e.target.value)}
-                        placeholder="Votre ville"
-                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-white border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
-                      />
                     </div>
                   </div>
 
@@ -854,19 +879,40 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
                     </div>
                   </div>
 
-                  <div>
-                    <label htmlFor="don-amount" className="block text-sm font-medium text-stone-800 mb-1.5">
-                      Montant libre (entrez le montant que vous voulez) *
-                    </label>
-                    <input
-                      id="don-amount"
-                      type="text"
-                      required
-                      value={donAmount}
-                      onChange={(e) => setDonAmount(e.target.value)}
-                      placeholder="Saisissez le montant souhaité"
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
-                    />
+                  <div className="grid sm:grid-cols-2 gap-5">
+                    <div>
+                      <label htmlFor="don-amount" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Montant libre *
+                      </label>
+                      <input
+                        id="don-amount"
+                        type="text"
+                        required
+                        value={donAmount}
+                        onChange={(e) => setDonAmount(e.target.value)}
+                        placeholder="Ex. 500 000 ou 50"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="don-currency" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Monnaie *
+                      </label>
+                      <select
+                        id="don-currency"
+                        required
+                        value={donCurrency}
+                        onChange={(e) => setDonCurrency(e.target.value as DonationCurrency)}
+                        className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      >
+                        <option value="FCFA">Franc CFA (FCFA)</option>
+                        <option value="EUR">Euro (€)</option>
+                        <option value="USD">Dollar USD ($)</option>
+                        <option value="GBP">Livre Sterling (£)</option>
+                        <option value="CAD">Dollar Canadien (CAD)</option>
+                      </select>
+                    </div>
                   </div>
 
                   <div className="grid sm:grid-cols-2 gap-5">
@@ -886,19 +932,45 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
                     </div>
 
                     <div>
-                      <label htmlFor="don-whatsapp" className="block text-sm font-medium text-stone-800 mb-1.5">
-                        WhatsApp *
+                      <label htmlFor="don-email" className="block text-sm font-medium text-stone-800 mb-1.5">
+                        Email *
                       </label>
                       <input
-                        id="don-whatsapp"
-                        type="tel"
+                        id="don-email"
+                        type="email"
                         required
-                        value={donWhatsapp}
-                        onChange={(e) => setDonWhatsapp(e.target.value)}
-                        placeholder="Votre numéro WhatsApp"
+                        value={donEmail}
+                        onChange={(e) => setDonEmail(e.target.value)}
+                        placeholder="votre@email.com"
                         className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="don-country" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Pays *
+                    </label>
+                    <CountrySelect
+                      id="don-country"
+                      value={donCountry}
+                      onChange={setDonCountry}
+                      variant="stone"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="don-whatsapp" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Numéro de téléphone / WhatsApp *
+                    </label>
+                    <PhoneInputWithDialCode
+                      id="don-whatsapp"
+                      country={donCountry}
+                      value={donWhatsapp}
+                      onChange={setDonWhatsapp}
+                      placeholder="90 00 00 00"
+                      variant="stone"
+                    />
                   </div>
 
                   <div>
@@ -1082,6 +1154,34 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
                       onChange={(e) => setConEmail(e.target.value)}
                       placeholder="votre.email@domaine.com"
                       className="w-full min-h-[44px] px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-5">
+                  <div>
+                    <label htmlFor="con-country" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Pays *
+                    </label>
+                    <CountrySelect
+                      id="con-country"
+                      value={conCountry}
+                      onChange={setConCountry}
+                      variant="stone"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="con-whatsapp" className="block text-sm font-medium text-stone-800 mb-1.5">
+                      Numéro de téléphone / WhatsApp *
+                    </label>
+                    <PhoneInputWithDialCode
+                      id="con-whatsapp"
+                      country={conCountry}
+                      value={conWhatsapp}
+                      onChange={setConWhatsapp}
+                      placeholder="90 00 00 00"
+                      variant="stone"
                     />
                   </div>
                 </div>

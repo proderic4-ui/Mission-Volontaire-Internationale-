@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Bell,
   Check,
   Copy,
   Download,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   deleteContact,
+  deleteDonation,
   deleteVolunteer,
   formatAuthError,
   signInAdmin,
@@ -29,8 +31,17 @@ import {
   subscribeDonations,
   subscribeVolunteers,
   updateContactRead,
+  updateDonationRead,
+  updateVolunteerRead,
   updateVolunteerStatus,
 } from '../lib/firebase';
+import {
+  computeDonationTotalsByCurrency,
+  formatCurrencyLabel,
+  formatDonationAmountDisplay,
+  formatFrenchNumber,
+} from '../lib/donations';
+import { WORLD_COUNTRIES_FR } from '../lib/countries';
 import type {
   AdminUser,
   ContactRecord,
@@ -52,9 +63,18 @@ type SelectedDetailRef = {
 };
 
 type PendingDelete = {
-  kind: 'volunteer' | 'contact';
+  kind: 'volunteer' | 'donation' | 'contact';
   id: string;
   label: string;
+};
+
+type AdminNotification = {
+  key: string;
+  kind: 'volunteer' | 'donation' | 'contact';
+  id: string;
+  tab: AdminTab;
+  title: string;
+  createdAtMs: number | null;
 };
 
 const DOMAIN_FILTERS: ReadonlyArray<'Tous' | VolunteerDomain> = [
@@ -114,62 +134,6 @@ function formatPhoneHref(phone: string): string {
   return cleaned ? `tel:${cleaned}` : '';
 }
 
-function parseDonationAmount(raw: string): { value: number; currency: string } | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  const numericMatch = trimmed.match(/[\d\s.,]+/);
-  if (!numericMatch) return null;
-
-  let numStr = numericMatch[0].replace(/\s+/g, '');
-  if (numStr.includes(',') && numStr.includes('.')) {
-    numStr = numStr.replace(/\./g, '').replace(',', '.');
-  } else if (numStr.includes(',')) {
-    numStr = numStr.replace(',', '.');
-  }
-  const value = Number.parseFloat(numStr);
-  if (Number.isNaN(value) || value <= 0) return null;
-
-  const upper = trimmed.toUpperCase();
-  let currency = '€';
-  if (upper.includes('FCFA') || upper.includes('XOF') || upper.includes('CFA')) {
-    currency = 'FCFA';
-  } else if (upper.includes('USD') || upper.includes('$')) {
-    currency = '$';
-  } else if (upper.includes('EUR') || upper.includes('€')) {
-    currency = '€';
-  }
-
-  return { value, currency };
-}
-
-function formatDonationsTotalSummary(list: DonationRecord[]): string {
-  const totalsByCurrency = new Map<string, number>();
-
-  for (const donation of list) {
-    if (donation.donationType !== 'Argent') continue;
-    const parsed = parseDonationAmount(donation.amount);
-    if (!parsed) continue;
-    totalsByCurrency.set(
-      parsed.currency,
-      (totalsByCurrency.get(parsed.currency) ?? 0) + parsed.value
-    );
-  }
-
-  if (totalsByCurrency.size === 0) {
-    return '0 €';
-  }
-
-  return Array.from(totalsByCurrency.entries())
-    .map(([currency, total]) => {
-      const formattedNumber = new Intl.NumberFormat('fr-FR', {
-        maximumFractionDigits: 2,
-      }).format(total);
-      return currency === '$' ? `$${formattedNumber}` : `${formattedNumber} ${currency}`;
-    })
-    .join(' · ');
-}
-
 export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
   const [authChecking, setAuthChecking] = useState(true);
   const [user, setUser] = useState<AdminUser | null>(null);
@@ -185,6 +149,7 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('volunteers');
   const [searchQuery, setSearchQuery] = useState('');
   const [domainFilter, setDomainFilter] = useState<'Tous' | VolunteerDomain>('Tous');
+  const [countryFilter, setCountryFilter] = useState('Tous');
 
   const [volunteers, setVolunteers] = useState<VolunteerRecord[]>([]);
   const [donations, setDonations] = useState<DonationRecord[]>([]);
@@ -204,6 +169,9 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [localReadKeys, setLocalReadKeys] = useState<Record<string, boolean>>({});
+  const notifRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeAuthState(
@@ -218,6 +186,44 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
     );
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setLocalReadKeys({});
+      return;
+    }
+    try {
+      const saved = window.localStorage.getItem(`mvi_admin_read_${user.uid}`);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Record<string, boolean>;
+        if (parsed && typeof parsed === 'object') {
+          setLocalReadKeys(parsed);
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [notifOpen]);
 
   // Subscribe to all 3 Firestore collections in real-time ONLY when authenticated
   useEffect(() => {
@@ -298,29 +304,101 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
     }
   };
 
+  const persistLocalRead = (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+    setLocalReadKeys((prev) => {
+      const next = updater(prev);
+      if (user) {
+        try {
+          window.localStorage.setItem(`mvi_admin_read_${user.uid}`, JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+      }
+      return next;
+    });
+  };
+
+  const isVolunteerRead = (v: VolunteerRecord) => Boolean(v.read || localReadKeys[`vol:${v.id}`]);
+  const isDonationRead = (d: DonationRecord) => Boolean(d.read || localReadKeys[`don:${d.id}`]);
+  const isContactRead = (c: ContactRecord) =>
+    localReadKeys[`con:${c.id}`] !== undefined ? Boolean(localReadKeys[`con:${c.id}`]) : Boolean(c.read);
+
+  const markItemAsRead = (kind: 'volunteer' | 'donation' | 'contact', id: string) => {
+    const key =
+      kind === 'volunteer' ? `vol:${id}` : kind === 'donation' ? `don:${id}` : `con:${id}`;
+    persistLocalRead((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+
+    if (kind === 'volunteer') {
+      updateVolunteerRead(id, true).catch(() => {});
+    } else if (kind === 'donation') {
+      updateDonationRead(id, true).catch(() => {});
+    } else {
+      updateContactRead(id, true).catch(() => {});
+    }
+  };
+
+  const openDetailAndMarkRead = (kind: 'volunteer' | 'donation' | 'contact', id: string) => {
+    setSelectedDetailRef({ kind, id });
+    markItemAsRead(kind, id);
+  };
+
   const handleSignOut = async () => {
     try {
       await signOutAdmin();
       setUser(null);
       setSelectedDetailRef(null);
       setPendingDelete(null);
+      setNotifOpen(false);
     } catch {
       // Ignore transient signOut error
     }
   };
 
-  const handleCopyEmail = async (targetEmail: string, key: string) => {
-    if (!targetEmail) return;
+  const handleCopyText = async (value: string, key: string, errorLabel: string) => {
+    if (!value) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(targetEmail);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = value;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
       setCopiedKey(key);
       window.setTimeout(() => {
         setCopiedKey((prev) => (prev === key ? null : prev));
       }, 2000);
-    } catch {
-      setActionError("Impossible de copier l'adresse email dans le presse-papiers.");
+    } else {
+      setActionError(errorLabel);
     }
   };
+
+  const handleCopyEmail = (targetEmail: string, key: string) =>
+    handleCopyText(targetEmail, key, "Impossible de copier l'adresse email dans le presse-papiers.");
+
+  const handleCopyPhone = (targetPhone: string, key: string) =>
+    handleCopyText(targetPhone, key, 'Impossible de copier le numéro dans le presse-papiers.');
 
   const handleStatusChange = async (id: string, status: VolunteerStatus) => {
     setUpdatingId(id);
@@ -335,10 +413,13 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
   };
 
   const handleToggleContactRead = async (contact: ContactRecord) => {
+    const currentlyRead = isContactRead(contact);
+    const nextRead = !currentlyRead;
     setUpdatingId(contact.id);
     setActionError('');
+    persistLocalRead((prev) => ({ ...prev, [`con:${contact.id}`]: nextRead }));
     try {
-      await updateContactRead(contact.id, !contact.read);
+      await updateContactRead(contact.id, nextRead);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Erreur lors de la mise à jour du message.');
     } finally {
@@ -353,6 +434,8 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
     try {
       if (pendingDelete.kind === 'volunteer') {
         await deleteVolunteer(pendingDelete.id);
+      } else if (pendingDelete.kind === 'donation') {
+        await deleteDonation(pendingDelete.id);
       } else {
         await deleteContact(pendingDelete.id);
       }
@@ -369,11 +452,39 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
+  const countryFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const country of WORLD_COUNTRIES_FR) {
+      map.set(country.toLowerCase(), country);
+    }
+    for (const v of volunteers) {
+      const c = v.country.trim();
+      if (c && !map.has(c.toLowerCase())) map.set(c.toLowerCase(), c);
+    }
+    for (const d of donations) {
+      const c = (d.country ?? '').trim();
+      if (c && !map.has(c.toLowerCase())) map.set(c.toLowerCase(), c);
+    }
+    for (const cItem of contacts) {
+      const c = (cItem.country ?? '').trim();
+      if (c && !map.has(c.toLowerCase())) map.set(c.toLowerCase(), c);
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.localeCompare(b, 'fr', { sensitivity: 'base' })
+    );
+  }, [volunteers, donations, contacts]);
+
   const filteredVolunteers = useMemo(() => {
     return volunteers.filter((v) => {
       if (
         domainFilter !== 'Tous' &&
         v.domain.trim().toLowerCase() !== domainFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        countryFilter !== 'Tous' &&
+        v.country.trim().toLowerCase() !== countryFilter.toLowerCase()
       ) {
         return false;
       }
@@ -389,38 +500,124 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
         v.message.toLowerCase().includes(normalizedQuery)
       );
     });
-  }, [volunteers, domainFilter, normalizedQuery]);
+  }, [volunteers, domainFilter, countryFilter, normalizedQuery]);
 
   const filteredDonations = useMemo(() => {
-    if (!normalizedQuery) return donations;
-    return donations.filter(
-      (d) =>
+    return donations.filter((d) => {
+      if (
+        countryFilter !== 'Tous' &&
+        (d.country ?? '').trim().toLowerCase() !== countryFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      return (
         d.name.toLowerCase().includes(normalizedQuery) ||
+        d.email.toLowerCase().includes(normalizedQuery) ||
         d.whatsapp.toLowerCase().includes(normalizedQuery) ||
         (d.country ?? '').toLowerCase().includes(normalizedQuery) ||
         d.amount.toLowerCase().includes(normalizedQuery) ||
+        d.currency.toLowerCase().includes(normalizedQuery) ||
         d.donationType.toLowerCase().includes(normalizedQuery) ||
         d.message.toLowerCase().includes(normalizedQuery)
-    );
-  }, [donations, normalizedQuery]);
+      );
+    });
+  }, [donations, countryFilter, normalizedQuery]);
 
   const filteredContacts = useMemo(() => {
-    if (!normalizedQuery) return contacts;
-    return contacts.filter(
-      (c) =>
+    return contacts.filter((c) => {
+      if (
+        countryFilter !== 'Tous' &&
+        (c.country ?? '').trim().toLowerCase() !== countryFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      return (
         c.name.toLowerCase().includes(normalizedQuery) ||
         c.email.toLowerCase().includes(normalizedQuery) ||
+        (c.whatsapp ?? '').toLowerCase().includes(normalizedQuery) ||
+        (c.country ?? '').toLowerCase().includes(normalizedQuery) ||
         c.subject.toLowerCase().includes(normalizedQuery) ||
         c.message.toLowerCase().includes(normalizedQuery)
-    );
-  }, [contacts, normalizedQuery]);
+      );
+    });
+  }, [contacts, countryFilter, normalizedQuery]);
 
   const donationSummary = useMemo(() => {
     const moneyCount = donations.filter((d) => d.donationType === 'Argent').length;
     const materialCount = donations.filter((d) => d.donationType === 'Matériel').length;
-    const totalFormatted = formatDonationsTotalSummary(donations);
-    return { moneyCount, materialCount, totalFormatted };
+    const totals = computeDonationTotalsByCurrency(donations);
+    return { moneyCount, materialCount, totals };
   }, [donations]);
+
+  const unreadVolunteersCount = useMemo(
+    () => volunteers.filter((v) => !isVolunteerRead(v)).length,
+    [volunteers, localReadKeys]
+  );
+
+  const unreadDonationsCount = useMemo(
+    () => donations.filter((d) => !isDonationRead(d)).length,
+    [donations, localReadKeys]
+  );
+
+  const unreadContactsCount = useMemo(
+    () => contacts.filter((c) => !isContactRead(c)).length,
+    [contacts, localReadKeys]
+  );
+
+  const notifications = useMemo<AdminNotification[]>(() => {
+    const items: AdminNotification[] = [];
+
+    for (const d of donations) {
+      if (!isDonationRead(d)) {
+        const displayAmount = formatDonationAmountDisplay(d.amount, d.currency);
+        items.push({
+          key: `don:${d.id}`,
+          kind: 'donation',
+          id: d.id,
+          tab: 'donations',
+          title: `Nouveau don : ${d.name} - ${displayAmount}`,
+          createdAtMs: d.createdAtMs,
+        });
+      }
+    }
+
+    for (const v of volunteers) {
+      if (!isVolunteerRead(v)) {
+        items.push({
+          key: `vol:${v.id}`,
+          kind: 'volunteer',
+          id: v.id,
+          tab: 'volunteers',
+          title: `Nouveau volontaire : ${v.fullName} - ${v.domain}`,
+          createdAtMs: v.createdAtMs,
+        });
+      }
+    }
+
+    for (const c of contacts) {
+      if (!isContactRead(c)) {
+        items.push({
+          key: `con:${c.id}`,
+          kind: 'contact',
+          id: c.id,
+          tab: 'contacts',
+          title: `Nouveau message : ${c.name} - ${c.subject || 'Demande générale'}`,
+          createdAtMs: c.createdAtMs,
+        });
+      }
+    }
+
+    items.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+    return items;
+  }, [donations, volunteers, contacts, localReadKeys]);
+
+  const handleMarkAllNotificationsRead = () => {
+    for (const item of notifications) {
+      markItemAsRead(item.kind, item.id);
+    }
+  };
 
   const selectedDetail = useMemo(() => {
     if (!selectedDetailRef) return null;
@@ -467,24 +664,39 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
       ]);
     } else if (activeTab === 'donations') {
       filename = 'dons-mission-volontaire.csv';
-      headers = ['Date', 'Nom du donateur', 'Téléphone', 'Montant', 'Type de don', 'Message'];
+      headers = [
+        'Date',
+        'Nom du donateur',
+        'Téléphone / WhatsApp',
+        'Pays',
+        'Email',
+        'Montant',
+        'Monnaie',
+        'Type de don',
+        'Message',
+      ];
       rows = filteredDonations.map((d) => [
         formatDateFr(d.createdAtMs),
         d.name,
-        d.whatsapp || d.country || '',
-        d.amount,
+        d.whatsapp || '',
+        d.country || '',
+        d.email,
+        formatDonationAmountDisplay(d.amount, d.currency),
+        formatCurrencyLabel(d.currency),
         d.donationType,
         d.message,
       ]);
     } else {
       filename = 'contacts-mission-volontaire.csv';
-      headers = ['Date', 'Nom', 'Email', 'Sujet', 'Statut', 'Message'];
+      headers = ['Date', 'Nom', 'Email', 'Téléphone / WhatsApp', 'Pays', 'Sujet', 'Statut', 'Message'];
       rows = filteredContacts.map((c) => [
         formatDateFr(c.createdAtMs),
         c.name,
         c.email,
+        c.whatsapp || '',
+        c.country || '',
         c.subject,
-        c.read ? 'Lu' : 'Non lu',
+        isContactRead(c) ? 'Lu' : 'Non lu',
         c.message,
       ]);
     }
@@ -655,10 +867,80 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
             </h1>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <span className="hidden md:inline text-xs font-mono text-stone-500 truncate max-w-[220px]">
               {user.email}
             </span>
+
+            {/* Notification Bell */}
+            <div ref={notifRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="Notifications"
+                aria-expanded={notifOpen}
+                className="relative inline-flex items-center justify-center w-10 h-10 text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                {notifications.length > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center text-[11px] font-bold leading-none text-white bg-red-600 rounded-full tabular-nums">
+                    {notifications.length > 99 ? '99+' : notifications.length}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-stone-200 rounded-xl shadow-lg z-40 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between gap-2 bg-stone-50">
+                    <span className="text-xs font-semibold text-stone-900">
+                      Notifications ({notifications.length})
+                    </span>
+                    {notifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllNotificationsRead}
+                        className="text-xs font-medium text-emerald-800 hover:text-emerald-950"
+                      >
+                        Tout marquer comme lu
+                      </button>
+                    )}
+                  </div>
+
+                  {notifications.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-stone-500">
+                      Aucune nouvelle notification non lue.
+                    </div>
+                  ) : (
+                    <ul className="max-h-80 overflow-y-auto divide-y divide-stone-100">
+                      {notifications.map((notif) => (
+                        <li key={notif.key}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(notif.tab);
+                              openDetailAndMarkRead(notif.kind, notif.id);
+                              setNotifOpen(false);
+                            }}
+                            className="w-full text-left px-4 py-3 hover:bg-stone-50 transition-colors flex items-start gap-2.5"
+                          >
+                            <span className="w-2 h-2 rounded-full bg-red-600 mt-1.5 shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-stone-900 break-words">
+                                {notif.title}
+                              </p>
+                              <p className="text-[11px] font-mono text-stone-500 mt-0.5 tabular-nums">
+                                {formatDateFr(notif.createdAtMs)}
+                              </p>
+                            </div>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={handleSignOut}
@@ -721,13 +1003,20 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                 role="tab"
                 aria-selected={activeTab === 'volunteers'}
                 onClick={() => setActiveTab('volunteers')}
-                className={`px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'volunteers'
                     ? 'bg-emerald-900 text-white'
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                Volontaires <span className="ml-1 font-mono text-xs tabular-nums opacity-85">({volunteers.length})</span>
+                {unreadVolunteersCount > 0 && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-red-500 shrink-0"
+                    title={`${unreadVolunteersCount} non lu(s)`}
+                  />
+                )}
+                <span>Volontaires</span>
+                <span className="font-mono text-xs tabular-nums opacity-85">({volunteers.length})</span>
               </button>
 
               <button
@@ -735,13 +1024,20 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                 role="tab"
                 aria-selected={activeTab === 'donations'}
                 onClick={() => setActiveTab('donations')}
-                className={`px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'donations'
                     ? 'bg-emerald-900 text-white'
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                Dons <span className="ml-1 font-mono text-xs tabular-nums opacity-85">({donations.length})</span>
+                {unreadDonationsCount > 0 && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-red-500 shrink-0"
+                    title={`${unreadDonationsCount} non lu(s)`}
+                  />
+                )}
+                <span>Dons</span>
+                <span className="font-mono text-xs tabular-nums opacity-85">({donations.length})</span>
               </button>
 
               <button
@@ -749,13 +1045,20 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                 role="tab"
                 aria-selected={activeTab === 'contacts'}
                 onClick={() => setActiveTab('contacts')}
-                className={`px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'contacts'
                     ? 'bg-emerald-900 text-white'
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                Contacts <span className="ml-1 font-mono text-xs tabular-nums opacity-85">({contacts.length})</span>
+                {unreadContactsCount > 0 && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-red-500 shrink-0"
+                    title={`${unreadContactsCount} non lu(s)`}
+                  />
+                )}
+                <span>Contacts</span>
+                <span className="font-mono text-xs tabular-nums opacity-85">({contacts.length})</span>
               </button>
             </div>
 
@@ -784,6 +1087,40 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
             </div>
           </div>
 
+          {/* Country filter strip (all tabs) */}
+          <div className="px-4 sm:px-5 py-2.5 bg-stone-50 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="admin-country-filter"
+                className="text-xs font-medium text-stone-500 whitespace-nowrap"
+              >
+                Pays :
+              </label>
+              <select
+                id="admin-country-filter"
+                value={countryFilter}
+                onChange={(e) => setCountryFilter(e.target.value)}
+                className="min-h-[34px] px-3 py-1.5 bg-white border border-stone-200 rounded-lg text-xs font-medium text-stone-800 focus:outline-none focus:border-emerald-700"
+              >
+                <option value="Tous">Tous les pays</option>
+                {countryFilterOptions.map((country) => (
+                  <option key={country} value={country}>
+                    {country}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {countryFilter !== 'Tous' && (
+              <button
+                type="button"
+                onClick={() => setCountryFilter('Tous')}
+                className="text-xs font-medium text-stone-600 hover:text-stone-900 underline"
+              >
+                Afficher tous les pays
+              </button>
+            )}
+          </div>
+
           {/* Domain filter strip for Volunteers tab */}
           {activeTab === 'volunteers' && (
             <div className="px-4 sm:px-5 py-3 bg-stone-50 border-b border-stone-200 flex items-center gap-2 overflow-x-auto">
@@ -805,15 +1142,56 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
             </div>
           )}
 
-          {/* Donations total summary strip */}
+          {/* Donations total summary strip (separate totals per currency) */}
           {activeTab === 'donations' && !loadingDon && (
             <div className="px-4 sm:px-5 py-3.5 bg-stone-50 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-medium text-stone-500">Total des dons :</span>
-                <span className="font-display text-lg font-bold text-orange-600 tabular-nums">
-                  {donationSummary.totalFormatted}
-                </span>
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <div className="px-3 py-1.5 rounded-lg bg-white border border-stone-200">
+                  <span className="text-xs font-medium text-stone-500 mr-1.5">Total FCFA :</span>
+                  <span className="font-display font-bold text-orange-600 tabular-nums">
+                    {formatFrenchNumber(donationSummary.totals.FCFA)} FCFA
+                  </span>
+                </div>
+                <div className="px-3 py-1.5 rounded-lg bg-white border border-stone-200">
+                  <span className="text-xs font-medium text-stone-500 mr-1.5">Total Euro :</span>
+                  <span className="font-display font-bold text-orange-600 tabular-nums">
+                    {formatFrenchNumber(donationSummary.totals.EUR)} €
+                  </span>
+                </div>
+                <div className="px-3 py-1.5 rounded-lg bg-white border border-stone-200">
+                  <span className="text-xs font-medium text-stone-500 mr-1.5">Total USD :</span>
+                  <span className="font-display font-bold text-orange-600 tabular-nums">
+                    {formatFrenchNumber(donationSummary.totals.USD)} $
+                  </span>
+                </div>
+                {donationSummary.totals.GBP > 0 && (
+                  <div className="px-3 py-1.5 rounded-lg bg-white border border-stone-200">
+                    <span className="text-xs font-medium text-stone-500 mr-1.5">Total GBP :</span>
+                    <span className="font-display font-bold text-orange-600 tabular-nums">
+                      {formatFrenchNumber(donationSummary.totals.GBP)} £
+                    </span>
+                  </div>
+                )}
+                {donationSummary.totals.CAD > 0 && (
+                  <div className="px-3 py-1.5 rounded-lg bg-white border border-stone-200">
+                    <span className="text-xs font-medium text-stone-500 mr-1.5">Total CAD :</span>
+                    <span className="font-display font-bold text-orange-600 tabular-nums">
+                      {formatFrenchNumber(donationSummary.totals.CAD)} CAD
+                    </span>
+                  </div>
+                )}
+                {donationSummary.totals.unspecified > 0 && (
+                  <div className="px-3 py-1.5 rounded-lg bg-white border border-stone-200">
+                    <span className="text-xs font-medium text-stone-500 mr-1.5">
+                      Monnaie non précisée :
+                    </span>
+                    <span className="font-display font-bold text-stone-700 tabular-nums">
+                      {formatFrenchNumber(donationSummary.totals.unspecified)}
+                    </span>
+                  </div>
+                )}
               </div>
+
               <div className="flex flex-wrap items-center gap-2 text-xs text-stone-600">
                 <span className="px-2.5 py-1 rounded-md bg-white border border-stone-200 font-medium tabular-nums">
                   {donations.length} don{donations.length > 1 ? 's' : ''} au total
@@ -879,6 +1257,7 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                           <th className="py-3 px-4 whitespace-nowrap">Nom complet</th>
                           <th className="py-3 px-4 whitespace-nowrap">Email</th>
                           <th className="py-3 px-4 whitespace-nowrap">Téléphone</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Pays</th>
                           <th className="py-3 px-4 whitespace-nowrap">Domaine</th>
                           <th className="py-3 px-4 whitespace-nowrap">Date d'inscription</th>
                           <th className="py-3 px-4 whitespace-nowrap">Statut</th>
@@ -889,18 +1268,90 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                         {filteredVolunteers.map((v) => {
                           const phoneHref = formatPhoneHref(v.whatsapp);
                           const copyKey = `vol-${v.id}`;
+                          const volUnread = !isVolunteerRead(v);
                           return (
                             <tr
                               key={v.id}
-                              onClick={() => setSelectedDetailRef({ kind: 'volunteer', id: v.id })}
+                              onClick={() => openDetailAndMarkRead('volunteer', v.id)}
                               className="hover:bg-stone-50 cursor-pointer transition-colors"
                             >
                               <td className="py-3 px-4 font-semibold text-stone-900 whitespace-nowrap">
-                                {v.fullName}
+                                <span className="inline-flex items-center gap-2">
+                                  {volUnread && (
+                                    <span
+                                      className="w-2 h-2 rounded-full bg-red-600 shrink-0"
+                                      title="Nouveau"
+                                    />
+                                  )}
+                                  <span>{v.fullName}</span>
+                                </span>
                               </td>
-                              <td className="py-3 px-4 text-stone-600 whitespace-nowrap">{v.email}</td>
+                              <td className="py-3 px-4 text-stone-600 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span>{v.email}</span>
+                                  {v.email && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyEmail(v.email, `vol-email-${v.id}`);
+                                      }}
+                                      title="Copier l'email"
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                                        copiedKey === `vol-email-${v.id}`
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-white text-stone-600 hover:text-stone-900 border-stone-200 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {copiedKey === `vol-email-${v.id}` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" />
+                                          <span>Copié !</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Copier</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
                               <td className="py-3 px-4 font-mono text-xs text-stone-700 tabular-nums whitespace-nowrap">
-                                {v.whatsapp || '—'}
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span>{v.whatsapp || '—'}</span>
+                                  {v.whatsapp && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyPhone(v.whatsapp, `vol-phone-${v.id}`);
+                                      }}
+                                      title="Copier le numéro"
+                                      className={`font-sans inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                                        copiedKey === `vol-phone-${v.id}`
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-white text-stone-600 hover:text-stone-900 border-stone-200 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {copiedKey === `vol-phone-${v.id}` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" />
+                                          <span>Copié !</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Copier</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-stone-700 whitespace-nowrap">
+                                {v.country || '—'}
                               </td>
                               <td className="py-3 px-4 text-emerald-900 font-medium whitespace-nowrap">
                                 {v.domain}
@@ -942,7 +1393,7 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                                     {copiedKey === copyKey ? (
                                       <>
                                         <Check className="w-3.5 h-3.5 text-emerald-700" />
-                                        <span>Copié</span>
+                                        <span>Copié !</span>
                                       </>
                                     ) : (
                                       <>
@@ -1006,6 +1457,9 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                       <thead>
                         <tr className="border-b border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-500">
                           <th className="py-3 px-4 whitespace-nowrap">Nom du donateur</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Email</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Téléphone / WhatsApp</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Pays</th>
                           <th className="py-3 px-4 whitespace-nowrap">Montant</th>
                           <th className="py-3 px-4 whitespace-nowrap">Type de don</th>
                           <th className="py-3 px-4 whitespace-nowrap">Date</th>
@@ -1013,37 +1467,116 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-200 text-sm">
-                        {filteredDonations.map((d) => (
-                          <tr
-                            key={d.id}
-                            onClick={() => setSelectedDetailRef({ kind: 'donation', id: d.id })}
-                            className="hover:bg-stone-50 cursor-pointer transition-colors"
-                          >
-                            <td className="py-3 px-4 font-semibold text-stone-900 whitespace-nowrap">
-                              {d.name}
-                            </td>
-                            <td className="py-3 px-4 font-mono font-semibold text-orange-600 tabular-nums whitespace-nowrap">
-                              {d.amount || '—'}
-                            </td>
-                            <td className="py-3 px-4 whitespace-nowrap">
-                              <span
-                                className={`inline-flex items-center px-2.5 py-0.5 text-xs font-semibold rounded-md border ${
-                                  d.donationType === 'Argent'
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                                }`}
-                              >
-                                {d.donationType}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 font-mono text-xs text-stone-500 tabular-nums whitespace-nowrap">
-                              {formatDateFr(d.createdAtMs)}
-                            </td>
-                            <td className="py-3 px-4 text-stone-600 max-w-md truncate">
-                              {d.message || '—'}
-                            </td>
-                          </tr>
-                        ))}
+                        {filteredDonations.map((d) => {
+                          const phone = d.whatsapp || '';
+                          const donUnread = !isDonationRead(d);
+                          return (
+                            <tr
+                              key={d.id}
+                              onClick={() => openDetailAndMarkRead('donation', d.id)}
+                              className="hover:bg-stone-50 cursor-pointer transition-colors"
+                            >
+                              <td className="py-3 px-4 font-semibold text-stone-900 whitespace-nowrap">
+                                <span className="inline-flex items-center gap-2">
+                                  {donUnread && (
+                                    <span
+                                      className="w-2 h-2 rounded-full bg-red-600 shrink-0"
+                                      title="Nouveau don"
+                                    />
+                                  )}
+                                  <span>{d.name}</span>
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-stone-600 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span>{d.email || '—'}</span>
+                                  {d.email && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyEmail(d.email, `don-email-${d.id}`);
+                                      }}
+                                      title="Copier l'email"
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                                        copiedKey === `don-email-${d.id}`
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-white text-stone-600 hover:text-stone-900 border-stone-200 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {copiedKey === `don-email-${d.id}` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" />
+                                          <span>Copié !</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Copier</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-stone-700 tabular-nums whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span>{phone || '—'}</span>
+                                  {phone && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyPhone(phone, `don-phone-${d.id}`);
+                                      }}
+                                      title="Copier le numéro"
+                                      className={`font-sans inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                                        copiedKey === `don-phone-${d.id}`
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-white text-stone-600 hover:text-stone-900 border-stone-200 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {copiedKey === `don-phone-${d.id}` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" />
+                                          <span>Copié !</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Copier</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-stone-700 whitespace-nowrap">
+                                {d.country || '—'}
+                              </td>
+                              <td className="py-3 px-4 font-mono font-semibold text-orange-600 tabular-nums whitespace-nowrap">
+                                {formatDonationAmountDisplay(d.amount, d.currency)}
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-0.5 text-xs font-semibold rounded-md border ${
+                                    d.donationType === 'Argent'
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {d.donationType}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-stone-500 tabular-nums whitespace-nowrap">
+                                {formatDateFr(d.createdAtMs)}
+                              </td>
+                              <td className="py-3 px-4 text-stone-600 max-w-md truncate">
+                                {d.message || '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   )}
@@ -1068,6 +1601,8 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                         <tr className="border-b border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-500">
                           <th className="py-3 px-4 whitespace-nowrap">Nom</th>
                           <th className="py-3 px-4 whitespace-nowrap">Email</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Téléphone / WhatsApp</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Pays</th>
                           <th className="py-3 px-4 whitespace-nowrap">Sujet</th>
                           <th className="py-3 px-4 whitespace-nowrap">Message</th>
                           <th className="py-3 px-4 whitespace-nowrap">Date</th>
@@ -1075,72 +1610,141 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-200 text-sm">
-                        {filteredContacts.map((c) => (
-                          <tr
-                            key={c.id}
-                            onClick={() => setSelectedDetailRef({ kind: 'contact', id: c.id })}
-                            className={`hover:bg-stone-50 cursor-pointer transition-colors ${
-                              c.read ? 'bg-stone-50/40' : 'bg-white'
-                            }`}
-                          >
-                            <td className="py-3 px-4 font-semibold text-stone-900 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-2">
-                                {!c.read && (
-                                  <span
-                                    className="w-2 h-2 rounded-full bg-orange-600 shrink-0"
-                                    title="Non lu"
-                                  />
-                                )}
-                                <span className={c.read ? 'text-stone-600 font-medium' : ''}>
-                                  {c.name}
-                                </span>
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-stone-600 whitespace-nowrap">{c.email}</td>
-                            <td className="py-3 px-4 text-stone-800 whitespace-nowrap">
-                              {c.subject || 'Demande générale'}
-                            </td>
-                            <td className="py-3 px-4 text-stone-600 max-w-md truncate">{c.message}</td>
-                            <td className="py-3 px-4 font-mono text-xs text-stone-500 tabular-nums whitespace-nowrap">
-                              {formatDateFr(c.createdAtMs)}
-                            </td>
-                            <td
-                              className="py-3 px-4 whitespace-nowrap text-right"
-                              onClick={(e) => e.stopPropagation()}
+                        {filteredContacts.map((c) => {
+                          const contactIsRead = isContactRead(c);
+                          return (
+                            <tr
+                              key={c.id}
+                              onClick={() => openDetailAndMarkRead('contact', c.id)}
+                              className={`hover:bg-stone-50 cursor-pointer transition-colors ${
+                                contactIsRead ? 'bg-stone-50/40' : 'bg-white'
+                              }`}
                             >
-                              <div className="inline-flex items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={updatingId === c.id}
-                                  onClick={() => handleToggleContactRead(c)}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors disabled:opacity-60 ${
-                                    c.read
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                      : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
-                                  }`}
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>{c.read ? 'Lu' : 'Marqué comme lu'}</span>
-                                </button>
+                              <td className="py-3 px-4 font-semibold text-stone-900 whitespace-nowrap">
+                                <span className="inline-flex items-center gap-2">
+                                  {!contactIsRead && (
+                                    <span
+                                      className="w-2 h-2 rounded-full bg-red-600 shrink-0"
+                                      title="Non lu"
+                                    />
+                                  )}
+                                  <span className={contactIsRead ? 'text-stone-600 font-medium' : ''}>
+                                    {c.name}
+                                  </span>
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-stone-600 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span>{c.email}</span>
+                                  {c.email && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyEmail(c.email, `con-email-${c.id}`);
+                                      }}
+                                      title="Copier l'email"
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                                        copiedKey === `con-email-${c.id}`
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-white text-stone-600 hover:text-stone-900 border-stone-200 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {copiedKey === `con-email-${c.id}` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" />
+                                          <span>Copié !</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Copier</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-stone-700 tabular-nums whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span>{c.whatsapp || '—'}</span>
+                                  {c.whatsapp && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyPhone(c.whatsapp, `con-phone-${c.id}`);
+                                      }}
+                                      title="Copier le numéro"
+                                      className={`font-sans inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                                        copiedKey === `con-phone-${c.id}`
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-white text-stone-600 hover:text-stone-900 border-stone-200 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {copiedKey === `con-phone-${c.id}` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" />
+                                          <span>Copié !</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Copier</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-stone-700 whitespace-nowrap">
+                                {c.country || '—'}
+                              </td>
+                              <td className="py-3 px-4 text-stone-800 whitespace-nowrap">
+                                {c.subject || 'Demande générale'}
+                              </td>
+                              <td className="py-3 px-4 text-stone-600 max-w-md truncate">{c.message}</td>
+                              <td className="py-3 px-4 font-mono text-xs text-stone-500 tabular-nums whitespace-nowrap">
+                                {formatDateFr(c.createdAtMs)}
+                              </td>
+                              <td
+                                className="py-3 px-4 whitespace-nowrap text-right"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={updatingId === c.id}
+                                    onClick={() => handleToggleContactRead(c)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors disabled:opacity-60 ${
+                                      contactIsRead
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                        : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                                    }`}
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>{contactIsRead ? 'Lu' : 'Marqué comme lu'}</span>
+                                  </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPendingDelete({
-                                      kind: 'contact',
-                                      id: c.id,
-                                      label: c.name,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md transition-colors"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Supprimer</span>
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPendingDelete({
+                                        kind: 'contact',
+                                        id: c.id,
+                                        label: c.name,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Supprimer</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   )}
@@ -1205,20 +1809,82 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                   </div>
                   <div>
                     <dt className="text-xs text-stone-500">Email</dt>
-                    <dd className="text-stone-800 break-all mt-0.5">{selectedDetail.record.email}</dd>
+                    <dd className="text-stone-800 break-all mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span>{selectedDetail.record.email}</span>
+                      {selectedDetail.record.email && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyEmail(
+                              selectedDetail.record.email,
+                              `modal-vol-inline-email-${selectedDetail.record.id}`
+                            )
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                            copiedKey === `modal-vol-inline-email-${selectedDetail.record.id}`
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-stone-50 text-stone-700 hover:bg-stone-100 border-stone-200'
+                          }`}
+                        >
+                          {copiedKey === `modal-vol-inline-email-${selectedDetail.record.id}` ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-700" />
+                              <span>Copié !</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copier</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-stone-500">Téléphone</dt>
-                    <dd className="font-mono text-xs text-stone-800 tabular-nums mt-0.5">
-                      {selectedDetail.record.whatsapp || '—'}
+                    <dd className="font-mono text-xs text-stone-800 tabular-nums mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span>{selectedDetail.record.whatsapp || '—'}</span>
+                      {selectedDetail.record.whatsapp && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyPhone(
+                              selectedDetail.record.whatsapp,
+                              `modal-vol-inline-phone-${selectedDetail.record.id}`
+                            )
+                          }
+                          className={`font-sans inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                            copiedKey === `modal-vol-inline-phone-${selectedDetail.record.id}`
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-stone-50 text-stone-700 hover:bg-stone-100 border-stone-200'
+                          }`}
+                        >
+                          {copiedKey === `modal-vol-inline-phone-${selectedDetail.record.id}` ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-700" />
+                              <span>Copié !</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copier</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </dd>
                   </div>
-                  <div className="col-span-2">
-                    <dt className="text-xs text-stone-500">Localisation</dt>
+                  <div>
+                    <dt className="text-xs text-stone-500">Pays</dt>
                     <dd className="text-stone-800 mt-0.5">
-                      {selectedDetail.record.city
-                        ? `${selectedDetail.record.city}, ${selectedDetail.record.country}`
-                        : selectedDetail.record.country || '—'}
+                      {selectedDetail.record.country || '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-stone-500">Ville</dt>
+                    <dd className="text-stone-800 mt-0.5">
+                      {selectedDetail.record.city || '—'}
                     </dd>
                   </div>
                   <div className="col-span-2">
@@ -1267,7 +1933,7 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
                       {copiedKey === `modal-vol-${selectedDetail.record.id}` ? (
                         <>
                           <Check className="w-4 h-4 text-emerald-700" />
-                          <span>Email copié</span>
+                          <span>Copié !</span>
                         </>
                       ) : (
                         <>
@@ -1306,110 +1972,340 @@ export function AdminPanel({ onNavigateHome }: AdminPanelProps) {
               </div>
             )}
 
-            {selectedDetail.kind === 'donation' && (
-              <dl className="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <dt className="text-xs text-stone-500">Montant</dt>
-                  <dd className="font-mono text-lg font-bold text-orange-600 tabular-nums mt-0.5">
-                    {selectedDetail.record.amount || '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-stone-500">Type de don</dt>
-                  <dd className="mt-1">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 text-xs font-semibold rounded-md border ${
-                        selectedDetail.record.donationType === 'Argent'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                      }`}
+            {selectedDetail.kind === 'donation' && (() => {
+              const don = selectedDetail.record;
+              const phone = don.whatsapp || '';
+              const phoneHref = formatPhoneHref(phone);
+              const copyPhoneKey = `modal-don-phone-${don.id}`;
+              return (
+                <div className="space-y-5">
+                  <dl className="grid grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <dt className="text-xs text-stone-500">Montant</dt>
+                      <dd className="font-mono text-lg font-bold text-orange-600 tabular-nums mt-0.5">
+                        {formatDonationAmountDisplay(don.amount, don.currency)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Monnaie</dt>
+                      <dd className="font-medium text-stone-800 mt-0.5">
+                        {formatCurrencyLabel(don.currency)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Téléphone / WhatsApp</dt>
+                      <dd className="font-mono text-xs text-stone-800 tabular-nums mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{phone || '—'}</span>
+                        {phone && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyPhone(phone, `modal-don-inline-phone-${don.id}`)
+                            }
+                            className={`font-sans inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                              copiedKey === `modal-don-inline-phone-${don.id}`
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-stone-50 text-stone-700 hover:bg-stone-100 border-stone-200'
+                            }`}
+                          >
+                            {copiedKey === `modal-don-inline-phone-${don.id}` ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-700" />
+                                <span>Copié !</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copier</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Pays</dt>
+                      <dd className="text-stone-800 mt-0.5">
+                        {don.country || '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Email</dt>
+                      <dd className="text-stone-800 break-all mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{don.email || '—'}</span>
+                        {don.email && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyEmail(don.email, `modal-don-inline-email-${don.id}`)
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                              copiedKey === `modal-don-inline-email-${don.id}`
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-stone-50 text-stone-700 hover:bg-stone-100 border-stone-200'
+                            }`}
+                          >
+                            {copiedKey === `modal-don-inline-email-${don.id}` ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-700" />
+                                <span>Copié !</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copier</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Type de don</dt>
+                      <dd className="mt-1">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 text-xs font-semibold rounded-md border ${
+                            don.donationType === 'Argent'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {don.donationType}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-xs text-stone-500">Date</dt>
+                      <dd className="font-mono text-xs text-stone-700 tabular-nums mt-0.5">
+                        {formatDateFr(don.createdAtMs)}
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-xs text-stone-500 mb-1">Message</dt>
+                      <dd className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-800 whitespace-pre-wrap leading-relaxed">
+                        {don.message || 'Aucun message.'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="pt-4 border-t border-stone-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {phoneHref && (
+                        <a
+                          href={phoneHref}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors"
+                        >
+                          <Phone className="w-4 h-4" />
+                          <span>Appeler</span>
+                        </a>
+                      )}
+
+                      {phone && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPhone(phone, copyPhoneKey)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors"
+                        >
+                          {copiedKey === copyPhoneKey ? (
+                            <>
+                              <Check className="w-4 h-4 text-emerald-700" />
+                              <span>Copié !</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-4 h-4" />
+                              <span>Copier le numéro</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {don.email && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyEmail(don.email, `modal-don-email-${don.id}`)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors"
+                        >
+                          {copiedKey === `modal-don-email-${don.id}` ? (
+                            <>
+                              <Check className="w-4 h-4 text-emerald-700" />
+                              <span>Copié !</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-4 h-4" />
+                              <span>Copier l'email</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingDelete({
+                          kind: 'donation',
+                          id: don.id,
+                          label: don.name,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
                     >
-                      {selectedDetail.record.donationType}
-                    </span>
-                  </dd>
+                      <Trash2 className="w-4 h-4" />
+                      <span>Supprimer</span>
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <dt className="text-xs text-stone-500">Date</dt>
-                  <dd className="font-mono text-xs text-stone-700 tabular-nums mt-0.5">
-                    {formatDateFr(selectedDetail.record.createdAtMs)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-stone-500">Téléphone / WhatsApp</dt>
-                  <dd className="font-mono text-xs text-stone-800 tabular-nums mt-0.5">
-                    {selectedDetail.record.whatsapp || selectedDetail.record.country || '—'}
-                  </dd>
-                </div>
-                <div className="col-span-2">
-                  <dt className="text-xs text-stone-500 mb-1">Message</dt>
-                  <dd className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-800 whitespace-pre-wrap leading-relaxed">
-                    {selectedDetail.record.message || 'Aucun message.'}
-                  </dd>
-                </div>
-              </dl>
-            )}
+              );
+            })()}
 
-            {selectedDetail.kind === 'contact' && (
-              <div className="space-y-5">
-                <dl className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <dt className="text-xs text-stone-500">Email</dt>
-                    <dd className="text-stone-800 break-all mt-0.5">{selectedDetail.record.email}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-stone-500">Date</dt>
-                    <dd className="font-mono text-xs text-stone-700 tabular-nums mt-0.5">
-                      {formatDateFr(selectedDetail.record.createdAtMs)}
-                    </dd>
-                  </div>
-                  <div className="col-span-2">
-                    <dt className="text-xs text-stone-500">Sujet</dt>
-                    <dd className="font-medium text-stone-900 mt-0.5">
-                      {selectedDetail.record.subject || 'Demande générale'}
-                    </dd>
-                  </div>
-                  <div className="col-span-2">
-                    <dt className="text-xs text-stone-500 mb-1">Message</dt>
-                    <dd className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-800 whitespace-pre-wrap leading-relaxed">
-                      {selectedDetail.record.message}
-                    </dd>
-                  </div>
-                </dl>
+            {selectedDetail.kind === 'contact' && (() => {
+              const contactIsRead = isContactRead(selectedDetail.record);
+              const conPhone = selectedDetail.record.whatsapp || '';
+              const conPhoneHref = formatPhoneHref(conPhone);
+              return (
+                <div className="space-y-5">
+                  <dl className="grid grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <dt className="text-xs text-stone-500">Email</dt>
+                      <dd className="text-stone-800 break-all mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{selectedDetail.record.email}</span>
+                        {selectedDetail.record.email && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyEmail(
+                                selectedDetail.record.email,
+                                `modal-con-inline-email-${selectedDetail.record.id}`
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                              copiedKey === `modal-con-inline-email-${selectedDetail.record.id}`
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-stone-50 text-stone-700 hover:bg-stone-100 border-stone-200'
+                            }`}
+                          >
+                            {copiedKey === `modal-con-inline-email-${selectedDetail.record.id}` ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-700" />
+                                <span>Copié !</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copier</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Téléphone / WhatsApp</dt>
+                      <dd className="font-mono text-xs text-stone-800 tabular-nums mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{conPhone || '—'}</span>
+                        {conPhone && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyPhone(
+                                conPhone,
+                                `modal-con-inline-phone-${selectedDetail.record.id}`
+                              )
+                            }
+                            className={`font-sans inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                              copiedKey === `modal-con-inline-phone-${selectedDetail.record.id}`
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-stone-50 text-stone-700 hover:bg-stone-100 border-stone-200'
+                            }`}
+                          >
+                            {copiedKey === `modal-con-inline-phone-${selectedDetail.record.id}` ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-700" />
+                                <span>Copié !</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copier</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Pays</dt>
+                      <dd className="text-stone-800 mt-0.5">{selectedDetail.record.country || '—'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-stone-500">Sujet</dt>
+                      <dd className="font-medium text-stone-900 mt-0.5">
+                        {selectedDetail.record.subject || 'Demande générale'}
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-xs text-stone-500">Date</dt>
+                      <dd className="font-mono text-xs text-stone-700 tabular-nums mt-0.5">
+                        {formatDateFr(selectedDetail.record.createdAtMs)}
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-xs text-stone-500 mb-1">Message</dt>
+                      <dd className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-800 whitespace-pre-wrap leading-relaxed">
+                        {selectedDetail.record.message}
+                      </dd>
+                    </div>
+                  </dl>
 
-                <div className="pt-4 border-t border-stone-200 flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    disabled={updatingId === selectedDetail.record.id}
-                    onClick={() => handleToggleContactRead(selectedDetail.record)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors disabled:opacity-60 ${
-                      selectedDetail.record.read
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                        : 'bg-emerald-800 text-white border-emerald-800 hover:bg-emerald-900'
-                    }`}
-                  >
-                    <Check className="w-4 h-4" />
-                    <span>
-                      {selectedDetail.record.read ? 'Lu' : 'Marqué comme lu'}
-                    </span>
-                  </button>
+                  <div className="pt-4 border-t border-stone-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={updatingId === selectedDetail.record.id}
+                        onClick={() => handleToggleContactRead(selectedDetail.record)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors disabled:opacity-60 ${
+                          contactIsRead
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-emerald-800 text-white border-emerald-800 hover:bg-emerald-900'
+                        }`}
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>{contactIsRead ? 'Lu' : 'Marqué comme lu'}</span>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPendingDelete({
-                        kind: 'contact',
-                        id: selectedDetail.record.id,
-                        label: selectedDetail.record.name,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    <span>Supprimer</span>
-                  </button>
+                      {conPhoneHref && (
+                        <a
+                          href={conPhoneHref}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors"
+                        >
+                          <Phone className="w-4 h-4" />
+                          <span>Appeler</span>
+                        </a>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingDelete({
+                          kind: 'contact',
+                          id: selectedDetail.record.id,
+                          label: selectedDetail.record.name,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Supprimer</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

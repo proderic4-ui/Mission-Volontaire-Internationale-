@@ -12,6 +12,8 @@ export type VolunteerStatus = 'Nouveau' | 'Contacté' | 'Accepté' | 'Refusé';
 
 export type DonationType = 'Argent' | 'Matériel';
 
+export type DonationCurrency = 'FCFA' | 'EUR' | 'USD' | 'GBP' | 'CAD';
+
 export interface VolunteerPayload {
   fullName: string;
   email: string;
@@ -25,27 +27,40 @@ export interface VolunteerPayload {
 export interface VolunteerRecord extends VolunteerPayload {
   id: string;
   status: VolunteerStatus;
+  read: boolean;
   createdAtMs: number | null;
 }
 
 export interface DonationPayload {
   name: string;
+  email: string;
   whatsapp: string;
+  country: string;
   amount: string;
+  currency: DonationCurrency;
   message: string;
   donationType?: DonationType;
 }
 
-export interface DonationRecord extends DonationPayload {
+export interface DonationRecord {
   id: string;
-  country?: string;
+  name: string;
+  email: string;
+  whatsapp: string;
+  country: string;
+  amount: string;
+  currency: DonationCurrency | '';
+  message: string;
   donationType: DonationType;
+  read: boolean;
   createdAtMs: number | null;
 }
 
 export interface ContactPayload {
   name: string;
   email: string;
+  country: string;
+  whatsapp: string;
   subject: string;
   message: string;
 }

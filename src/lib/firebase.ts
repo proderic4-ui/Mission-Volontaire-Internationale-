@@ -2,6 +2,7 @@ import type {
   AdminUser,
   ContactPayload,
   ContactRecord,
+  DonationCurrency,
   DonationPayload,
   DonationRecord,
   DonationType,
@@ -138,6 +139,44 @@ function resolveDonationType(
   return mentionsMaterial && !hasDigits ? 'Matériel' : 'Argent';
 }
 
+function normalizeDonationCurrency(rawCurrency: unknown, amount: string): DonationCurrency | '' {
+  const explicit = String(rawCurrency ?? '').trim().toUpperCase();
+  if (explicit === 'FCFA' || explicit === 'XOF' || explicit === 'CFA' || explicit.includes('FCFA')) {
+    return 'FCFA';
+  }
+  if (explicit === 'EUR' || explicit === '€' || explicit.includes('EURO')) {
+    return 'EUR';
+  }
+  if (explicit === 'USD' || explicit === '$' || explicit.includes('USD')) {
+    return 'USD';
+  }
+  if (explicit === 'GBP' || explicit === '£' || explicit.includes('LIVRE')) {
+    return 'GBP';
+  }
+  if (explicit === 'CAD' || explicit.includes('CAD')) {
+    return 'CAD';
+  }
+
+  const upperAmount = amount.toUpperCase();
+  if (upperAmount.includes('FCFA') || upperAmount.includes('XOF') || upperAmount.includes('CFA')) {
+    return 'FCFA';
+  }
+  if (upperAmount.includes('€') || upperAmount.includes('EUR')) {
+    return 'EUR';
+  }
+  if (upperAmount.includes('CAD')) {
+    return 'CAD';
+  }
+  if (upperAmount.includes('$') || upperAmount.includes('USD')) {
+    return 'USD';
+  }
+  if (upperAmount.includes('£') || upperAmount.includes('GBP')) {
+    return 'GBP';
+  }
+
+  return '';
+}
+
 export async function submitVolunteer(payload: VolunteerPayload): Promise<string> {
   const { db, firestoreMod } = await getFirebaseServices();
   const docRef = await firestoreMod.addDoc(firestoreMod.collection(db, 'volunteers'), {
@@ -148,6 +187,8 @@ export async function submitVolunteer(payload: VolunteerPayload): Promise<string
     city: payload.city.trim(),
     domain: payload.domain,
     message: payload.message.trim(),
+    status: 'Nouveau',
+    read: false,
     createdAt: firestoreMod.serverTimestamp(),
   });
   return docRef.id;
@@ -155,11 +196,18 @@ export async function submitVolunteer(payload: VolunteerPayload): Promise<string
 
 export async function submitDonation(payload: DonationPayload): Promise<string> {
   const { db, firestoreMod } = await getFirebaseServices();
+  const phone = payload.whatsapp.trim();
+  const country = payload.country.trim();
   const docRef = await firestoreMod.addDoc(firestoreMod.collection(db, 'donations'), {
     name: payload.name.trim(),
-    whatsapp: payload.whatsapp.trim(),
+    email: payload.email.trim(),
+    whatsapp: phone,
+    phone,
+    country,
     amount: payload.amount.trim(),
+    currency: payload.currency,
     message: payload.message.trim(),
+    read: false,
     createdAt: firestoreMod.serverTimestamp(),
   });
   return docRef.id;
@@ -167,11 +215,16 @@ export async function submitDonation(payload: DonationPayload): Promise<string> 
 
 export async function submitContact(payload: ContactPayload): Promise<string> {
   const { db, firestoreMod } = await getFirebaseServices();
+  const phone = payload.whatsapp.trim();
   const docRef = await firestoreMod.addDoc(firestoreMod.collection(db, 'contacts'), {
     name: payload.name.trim(),
     email: payload.email.trim(),
+    country: payload.country.trim(),
+    whatsapp: phone,
+    phone,
     subject: payload.subject.trim(),
     message: payload.message.trim(),
+    read: false,
     createdAt: firestoreMod.serverTimestamp(),
   });
   return docRef.id;
@@ -244,6 +297,7 @@ export function subscribeVolunteers(
               domain: (String(d.domain ?? d.domaine ?? 'Santé') as VolunteerDomain),
               message: String(d.message ?? ''),
               status: normalizeVolunteerStatus(d.status ?? d.statut),
+              read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
               createdAtMs: extractCreatedAtMs(d.createdAt),
             };
           });
@@ -287,11 +341,14 @@ export function subscribeDonations(
             return {
               id: doc.id,
               name: String(d.name ?? d.nom ?? ''),
-              whatsapp: String(d.whatsapp ?? d.telephone ?? ''),
+              email: String(d.email ?? ''),
+              whatsapp: String(d.whatsapp ?? d.phone ?? d.telephone ?? d.tel ?? d.numero ?? ''),
+              country: String(d.country ?? d.pays ?? ''),
               amount,
-              country: d.country ? String(d.country) : d.pays ? String(d.pays) : undefined,
+              currency: normalizeDonationCurrency(d.currency ?? d.monnaie ?? d.devise, amount),
               message,
               donationType: resolveDonationType(d.donationType ?? d.type ?? d.typeDon, amount, message),
+              read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
               createdAtMs: extractCreatedAtMs(d.createdAt),
             };
           });
@@ -334,6 +391,8 @@ export function subscribeContacts(
               id: doc.id,
               name: String(d.name ?? d.nom ?? ''),
               email: String(d.email ?? ''),
+              country: String(d.country ?? d.pays ?? ''),
+              whatsapp: String(d.whatsapp ?? d.phone ?? d.telephone ?? d.tel ?? d.numero ?? ''),
               subject: String(d.subject ?? d.sujet ?? ''),
               message: String(d.message ?? ''),
               read: Boolean(d.read ?? d.isRead ?? d.lu ?? false),
@@ -372,6 +431,33 @@ export async function deleteVolunteer(id: string): Promise<void> {
   const { db, firestoreMod } = await getFirebaseServices();
   try {
     await firestoreMod.deleteDoc(firestoreMod.doc(db, 'volunteers', id));
+  } catch (err) {
+    throw new Error(formatFirestoreError(err));
+  }
+}
+
+export async function updateVolunteerRead(id: string, read: boolean): Promise<void> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  try {
+    await firestoreMod.updateDoc(firestoreMod.doc(db, 'volunteers', id), { read });
+  } catch (err) {
+    throw new Error(formatFirestoreError(err));
+  }
+}
+
+export async function updateDonationRead(id: string, read: boolean): Promise<void> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  try {
+    await firestoreMod.updateDoc(firestoreMod.doc(db, 'donations', id), { read });
+  } catch (err) {
+    throw new Error(formatFirestoreError(err));
+  }
+}
+
+export async function deleteDonation(id: string): Promise<void> {
+  const { db, firestoreMod } = await getFirebaseServices();
+  try {
+    await firestoreMod.deleteDoc(firestoreMod.doc(db, 'donations', id));
   } catch (err) {
     throw new Error(formatFirestoreError(err));
   }
