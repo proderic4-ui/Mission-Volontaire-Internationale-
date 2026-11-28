@@ -23,7 +23,7 @@ export function Navbar({ onNavigateAdmin }: NavbarProps) {
           href="#top"
           className="font-display text-lg font-bold tracking-tight text-emerald-950 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-600 rounded"
         >
-          Mission Volontaire International
+          Mission Volontaire Internationale (MVI)
         </a>
 
         {/* Zone 2: 4 Single-line Navigation Links */}

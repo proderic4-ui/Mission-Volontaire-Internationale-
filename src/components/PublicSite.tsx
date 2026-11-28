@@ -1,13 +1,18 @@
 import { useState, type FormEvent } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
   CheckCircle2,
   AlertCircle,
+  HandHelping,
+  Heart,
   HeartHandshake,
+  Leaf,
   Mail,
   MapPin,
   MessageCircle,
   Phone,
+  Recycle,
   Loader2,
   ShieldCheck,
 } from 'lucide-react';
@@ -71,7 +76,40 @@ const DOMAINS: Array<{
   },
 ];
 
+const MAIN_MISSIONS = [
+  {
+    title: 'Former les jeunes',
+    text: "Former les jeunes aux enjeux de l'environnement.",
+    image: '/assets/aistudio/WhatsApp_Image_2026-11-28_at_00.01.52_b39b83c4.jpg',
+    alt: "Jeunes volontaires plantant des arbres pour la protection de l'environnement",
+    Icon: Leaf,
+  },
+  {
+    title: 'Aider les enfants et les familles',
+    text: 'Aider les enfants et les familles en difficulté.',
+    image: '/assets/aistudio/WhatsApp_Image_2026-11-26_at_22.00.51_e350ba32.jpeg',
+    alt: 'Distribution de fournitures aux enfants et familles accompagnés par MVI',
+    Icon: Heart,
+  },
+  {
+    title: 'Éduquer aux gestes écologiques',
+    text: 'Éduquer les communautés aux gestes écologiques.',
+    image: '/assets/aistudio/641518019_26100781742944676_729823509034681352_n_a0b84510.jpg',
+    alt: 'Membres de la communauté participant au nettoyage écologique collectif',
+    Icon: Recycle,
+  },
+  {
+    title: 'Agir sur le terrain',
+    text: 'Agir sur le terrain grâce aux bénévoles.',
+    image: '/assets/aistudio/Team_Painting_a_Bright_New_Wall_f59741bd.png',
+    alt: 'Équipe de bénévoles rénovant une salle de classe sur le terrain',
+    Icon: HandHelping,
+  },
+];
+
 export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
+  const shouldReduceMotion = useReducedMotion();
+
   // Volunteer form state
   const [volFullName, setVolFullName] = useState('');
   const [volEmail, setVolEmail] = useState('');
@@ -213,81 +251,157 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
 
       <main className="flex-1">
         {/* HERO SECTION */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 lg:pt-16 lg:pb-20">
-          <div className="grid lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-            <div className="lg:col-span-6 flex flex-col justify-center">
-              <p className="text-sm font-medium text-emerald-800 mb-4">
-                Coopération internationale · Action de terrain depuis 2018
-              </p>
-              <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-tight text-stone-950 leading-[1.08] [text-wrap:balance] mb-6">
-                Agir sur le terrain, bâtir des solutions durables.
-              </h1>
-              <p className="text-base sm:text-lg text-stone-600 leading-relaxed max-w-xl mb-8">
-                Mission Volontaire International mobilise des volontaires engagés aux côtés des communautés locales pour renforcer l’accès aux soins, à l’éducation, à la reforestation et aux infrastructures essentielles.
-              </p>
+        <section className="w-full">
+          <div className="relative w-full min-h-[520px] sm:min-h-[580px] lg:min-h-[640px] flex items-end overflow-hidden bg-stone-950">
+            <ImageWithFallback
+              src="/assets/aistudio/Smiling_Women_Holding_French_Thank-You_Sign_13bc73f8.png"
+              alt="Volontaires souriantes tenant une pancarte Merci d'avoir choisi MVI TOGO"
+              fallbackTitle="Mission Volontaire Internationale (MVI)"
+              className="absolute inset-0 w-full h-full object-cover object-[50%_22%]"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-stone-950/90 via-stone-950/55 to-stone-950/25"
+            />
 
-              <div className="flex flex-wrap items-center gap-4">
-                <a
-                  href="#volontaire"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] text-sm sm:text-base font-semibold text-white bg-orange-600 hover:bg-orange-700 rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-orange-600"
-                >
-                  Devenir volontaire
-                  <ArrowRight className="w-4 h-4" />
-                </a>
-                <a
-                  href="#don"
-                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] text-sm sm:text-base font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
-                >
-                  Faire un don
-                </a>
-              </div>
-            </div>
+            <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
+              <div className="max-w-2xl">
+                <p className="text-sm sm:text-base font-semibold text-orange-300 tracking-wide mb-3">
+                  Mission Volontaire Internationale (MVI)
+                </p>
+                <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-tight text-white leading-[1.08] [text-wrap:balance] mb-5">
+                  Agir sur le terrain, bâtir des solutions durables.
+                </h1>
+                <p className="text-base sm:text-lg text-stone-100 leading-relaxed mb-8">
+                  MVI s'engage pour un développement à la base, durable et humanitaire, fondé sur l'échange, l'action concrète, la restauration de l'environnement et l'accompagnement des enfants en situation difficile.
+                </p>
 
-            <div className="lg:col-span-6">
-              <div className="h-full min-h-[280px] sm:min-h-[360px] lg:min-h-[440px] rounded-2xl overflow-hidden border border-stone-200 bg-emerald-950">
-                <ImageWithFallback
-                  src="/src/assets/images/hero_volunteers_field_1795813027857.jpg"
-                  alt="Équipe de volontaires internationaux et partenaires locaux travaillant ensemble sur le terrain"
-                  fallbackTitle="Mission Volontaire International"
-                  className="w-full h-full object-cover"
-                />
+                <div className="flex flex-wrap items-center gap-4">
+                  <a
+                    href="#volontaire"
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] text-sm sm:text-base font-semibold text-white bg-orange-600 hover:bg-orange-700 rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-orange-600"
+                  >
+                    Devenir volontaire
+                    <ArrowRight className="w-4 h-4" />
+                  </a>
+                  <a
+                    href="#don"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] text-sm sm:text-base font-semibold text-white bg-emerald-800/90 hover:bg-emerald-800 border border-emerald-500/40 rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                  >
+                    Faire un don
+                  </a>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* 4-column Impact Strip below Hero Split */}
-          <div className="mt-12 pt-8 border-t border-stone-200 grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
-            <div>
-              <p className="font-display text-3xl font-bold tracking-tight text-emerald-900 tabular-nums">
-                18
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 border-b border-stone-200">
+            <p className="font-display text-base sm:text-lg font-semibold text-emerald-900">
+              Depuis 2008 - Association franco-togolaise
+            </p>
+          </div>
+        </section>
+
+        {/* PRÉSENTATION MVI */}
+        <section className="bg-[#FAF8F4] border-b border-stone-200 py-14 sm:py-20">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+            <motion.div
+              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.12 }}
+              transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white rounded-3xl shadow-sm border border-stone-200/80 p-7 sm:p-11 lg:p-14"
+            >
+              <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-emerald-900">
+                Bienvenue chez MVI
+              </h2>
+              <div className="mt-3 mb-8 flex items-center gap-1.5" aria-hidden="true">
+                <span className="h-1 w-14 rounded-full bg-emerald-800" />
+                <span className="h-1 w-7 rounded-full bg-orange-500" />
+              </div>
+
+              <div className="space-y-6 text-base sm:text-[17px] text-stone-950 leading-[1.85]">
+                <p>
+                  Face aux crises économiques, sociales et spirituelles de notre époque, nos modèles de société semblent s&apos;essouffler. Pourtant, l&apos;enthousiasme et la solidarité du volontariat international représentent un formidable levier de transformation positive. C&apos;est dans cette dynamique que la <strong className="font-bold text-stone-950">Mission Volontaire Internationale (MVI)</strong> s&apos;engage pour un <strong className="font-bold text-stone-950">développement à la base, durable et humanitaire</strong>. Notre action est fondée sur l&apos;échange, l&apos;action concrète, la restauration de l&apos;environnement et l&apos;accompagnement des enfants en situation difficile.
+                </p>
+                <p>
+                  Convaincus d&apos;être un maillon essentiel de cette chaîne de solidarité mondiale, en France comme partout dans le monde, nous soutenons toutes les initiatives qui redonnent vie à la terre et préservent la dignité humaine. Alors que le monde traverse des bouleversements profonds qui révèlent l&apos;urgence de renouveler nos modèles sociaux, l&apos;élan de solidarité des personnes au grand cœur offre une réelle opportunité de changement pour les générations futures.
+                </p>
+                <p>
+                  MVI place la <strong className="font-bold text-stone-950">protection de l&apos;environnement</strong> et l&apos;<strong className="font-bold text-stone-950">épanouissement de l&apos;enfant</strong> au cœur d&apos;une vision humanitaire et durable. Nous sommes convaincus que chaque individu a le pouvoir de transformer sa terre et de changer la vie d&apos;un enfant défavorisé. En nous associant à des initiatives de volontariat international axées sur l&apos;équité, nous développons des projets concrets pour améliorer le quotidien des plus démunis dans un écosystème viable.
+                </p>
+                <p>
+                  Aujourd&apos;hui, l&apos;action de MVI est essentielle : elle apporte une valeur ajoutée à l&apos;<strong className="font-bold text-stone-950">agriculture écologique</strong> et au <strong className="font-bold text-stone-950">reboisement</strong> des terres, tout en offrant aux jeunes générations les outils nécessaires pour surmonter leurs difficultés actuelles et se bâtir un avenir serein.
+                </p>
+                <p>
+                  Si vous partagez cette vision et que vous souhaitez découvrir le monde autrement, MVI vous offre un cadre humain unique pour vous engager concrètement à travers le volontariat.
+                </p>
+              </div>
+            </motion.div>
+          </div>
+        </section>
+
+        {/* NOS 4 MISSIONS PRINCIPALES */}
+        <section className="bg-[#FAF8F4] border-b border-stone-200 py-14 sm:py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <motion.div
+              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.12 }}
+              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className="max-w-2xl mb-10 sm:mb-12"
+            >
+              <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-emerald-900">
+                Nos 4 missions principales
+              </h2>
+              <div className="mt-3 mb-4 flex items-center gap-1.5" aria-hidden="true">
+                <span className="h-1 w-14 rounded-full bg-emerald-800" />
+                <span className="h-1 w-7 rounded-full bg-orange-500" />
+              </div>
+              <p className="text-base sm:text-lg text-stone-700">
+                En bref, ce que fait MVI sur le terrain.
               </p>
-              <p className="mt-1 text-sm text-stone-600 leading-snug">
-                Pays d’intervention actifs en Afrique, Asie et Amérique latine
-              </p>
-            </div>
-            <div>
-              <p className="font-display text-3xl font-bold tracking-tight text-emerald-900 tabular-nums">
-                1 240+
-              </p>
-              <p className="mt-1 text-sm text-stone-600 leading-snug">
-                Volontaires déployés sur le terrain depuis la création
-              </p>
-            </div>
-            <div>
-              <p className="font-display text-3xl font-bold tracking-tight text-emerald-900 tabular-nums">
-                4 pôles
-              </p>
-              <p className="mt-1 text-sm text-stone-600 leading-snug">
-                Santé, Éducation, Environnement et Construction solidaire
-              </p>
-            </div>
-            <div>
-              <p className="font-display text-3xl font-bold tracking-tight text-orange-600 tabular-nums">
-                100 %
-              </p>
-              <p className="mt-1 text-sm text-stone-600 leading-snug">
-                Des contributions affectées directement aux projets locaux
-              </p>
+            </motion.div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {MAIN_MISSIONS.map((mission, idx) => {
+                const IconComponent = mission.Icon;
+                return (
+                  <motion.article
+                    key={mission.title}
+                    initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.12 }}
+                    transition={{
+                      duration: 0.45,
+                      delay: shouldReduceMotion ? 0 : idx * 0.08,
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    className="bg-white rounded-2xl shadow-sm border border-stone-200/80 overflow-hidden flex flex-col"
+                  >
+                    <div className="aspect-[4/3] w-full bg-stone-200 overflow-hidden border-b border-stone-200/80">
+                      <ImageWithFallback
+                        src={mission.image}
+                        alt={mission.alt}
+                        fallbackTitle="Photo"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+
+                    <div className="p-6 flex-1 flex flex-col">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-emerald-800 mb-4 shrink-0">
+                        <IconComponent className="w-5 h-5" strokeWidth={1.75} />
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-stone-950 mb-2">
+                        {mission.title}
+                      </h3>
+                      <p className="text-sm sm:text-base text-stone-700 leading-relaxed">
+                        {mission.text}
+                      </p>
+                    </div>
+                  </motion.article>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -1019,7 +1133,7 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="space-y-2">
               <p className="font-display text-base font-bold text-white">
-                Mission Volontaire International
+                Mission Volontaire Internationale (MVI)
               </p>
               <div className="text-sm text-emerald-100/90 space-y-1">
                 <p>
@@ -1067,7 +1181,7 @@ export function PublicSite({ onNavigateAdmin }: PublicSiteProps) {
 
           <div className="pt-6 border-t border-emerald-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <p className="text-xs text-emerald-200/75">
-              © {new Date().getFullYear()} Mission Volontaire International. Tous droits réservés.
+              © {new Date().getFullYear()} Mission Volontaire Internationale (MVI). Tous droits réservés.
             </p>
 
             <div className="flex flex-wrap items-center gap-6 text-sm">
